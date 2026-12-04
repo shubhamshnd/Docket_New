@@ -1157,7 +1157,7 @@ def get_applicant_hierarchy(req):
             ctx["needs_hotel"] = True
         path = approvals.route(CODE, applicant)
         for node in path:
-            if node.condition and not ctx.get(node.condition):
+            if not node.condition_matches(ctx):
                 continue
             for m in node.members:
                 if m.is_active and m.email and m.employee_id != applicant.employee_id:

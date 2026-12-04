@@ -453,8 +453,8 @@ def _save_chart(app):
     node = _node(app, f.get("node_id", type=int))
     if action == "update":
         node.label = f.get("label", "").strip() or node.label
-        cond = f.get("condition", "")
-        node.condition = cond if cond in app.conditions else ""
+        conds = list(dict.fromkeys(c for c in f.getlist("condition") if c in app.conditions))
+        node.condition = ",".join(conds)
         node.entry_departments = "\n".join(d for d in f.getlist("entry_departments") if d)
         node.entry_all = f.get("entry_all") == "1"
         new_parent = _node(app, f.get("parent_id", type=int)) if f.get("parent_id") else None

@@ -155,12 +155,20 @@ class ApprovalNode(db.Model):
     # Requests from these departments (newline separated) start here; entry_all = everyone not matched elsewhere.
     entry_departments = db.Column(db.Text, default="", nullable=False)
     entry_all = db.Column(db.Boolean, default=False, nullable=False)
-    condition = db.Column(db.String(80), default="", nullable=False)  # app flag; level applies only when true
+    condition = db.Column(db.String(255), default="", nullable=False)  # comma-separated app flags; level applies when any is true
 
     site = db.relationship("Site")
     parent = db.relationship("ApprovalNode", remote_side=[id], backref=db.backref(
         "children", order_by="ApprovalNode.position", cascade="all"))
     members = db.relationship("Employee", secondary=approval_node_members, order_by="Employee.name")
+
+    @property
+    def condition_list(self):
+        return [c.strip() for c in (self.condition or "").split(",") if c.strip()]
+
+    def condition_matches(self, context):
+        conds = self.condition_list
+        return True if not conds else any(bool(context.get(c)) for c in conds)
 
     @property
     def entry_list(self):

@@ -255,7 +255,7 @@ class GuestRequest(db.Model):
     def approval_context(self):
         return {
             "needs_guest_house": self.need_guest_house, "needs_hotel": self.need_hotel,
-            "needs_vehicle": self.need_vehicle, "needs_ticket": self.need_ticket,
+            "needs_vehicle": self.need_vehicle, "needs_food": self.need_food, "needs_ticket": self.need_ticket,
             "not_company_paid": self.expenses_by != "Company",
             "large_group": len(self.guests) > 4,
         }

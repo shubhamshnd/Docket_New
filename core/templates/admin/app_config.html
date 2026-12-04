@@ -15,7 +15,7 @@
       <div style="flex:1;min-width:0">
         <b>{{ n.label }}</b>
         <div class="org-tags">
-          {% if n.condition %}<span class="badge b-returned" title="Applies only when this is true">Only if: {{ app.conditions.get(n.condition, n.condition) }}</span>{% endif %}
+          {% for c in n.condition_list %}<span class="badge b-returned" title="Applies only when any selected condition is true">Only if: {{ app.conditions.get(c, c) }}</span>{% endfor %}
           {% for d in n.entry_list %}<span class="badge b-arranged" title="Requests from this department start here">Entry: {{ d }}</span>{% endfor %}
           {% if n.entry_all %}<span class="badge b-arranged">Entry: all other departments</span>{% endif %}
         </div>
@@ -42,9 +42,12 @@
         <label style="margin-top:8px">Sits under</label>
         <select name="parent_id"><option value="">- top of the chart -</option>
           {% for o in nodes if o.id != n.id %}<option value="{{ o.id }}" {{ 'selected' if o.id == n.parent_id }}>{{ o.label }}</option>{% endfor %}</select>
-        <label style="margin-top:8px">Applies</label>
-        <select name="condition"><option value="">Always</option>
-          {% for k, v in app.conditions.items() %}<option value="{{ k }}" {{ 'selected' if n.condition == k }}>Only if: {{ v }}</option>{% endfor %}</select>
+        <label style="margin-top:8px">Applies <span class="muted" style="font-weight:400">(unchecked = Always)</span></label>
+        <div class="dept-list" style="max-height:150px">
+          {% for k, v in app.conditions.items() %}
+            <label><input type="checkbox" name="condition" value="{{ k }}" {{ 'checked' if k in n.condition_list }}> Only if: {{ v }}</label>
+          {% endfor %}
+        </div>
         <label style="margin-top:8px">Requests start here for</label>
         <div class="dept-list">
           {% for d in departments %}<label><input type="checkbox" name="entry_departments" value="{{ d }}" {{ 'checked' if d in n.entry_list }}> {{ d }}</label>{% endfor %}

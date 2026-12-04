@@ -221,7 +221,7 @@ def plan(app_code, applicant, context):
         return [{"label": "Route", "approvers": [], "note": "", "error": str(exc)}]
     rows = []
     for node in path:
-        if node.condition and not context.get(node.condition):
+        if not node.condition_matches(context):
             continue
         people = [e for e in node.members if e.is_active]
         approvers = [e for e in people if e.employee_id != applicant.employee_id]

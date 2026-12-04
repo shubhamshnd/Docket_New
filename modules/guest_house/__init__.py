@@ -30,6 +30,7 @@ APP = AppDef(
         "needs_guest_house": "Guest house requested",
         "needs_hotel": "Hotel requested",
         "needs_vehicle": "Vehicle requested",
+        "needs_food": "Food arrangement requested",
         "needs_ticket": "Travel ticket requested",
         "not_company_paid": "Expenses not borne by Company",
         "large_group": "More than 4 guests",

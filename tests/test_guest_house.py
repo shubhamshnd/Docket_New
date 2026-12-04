@@ -1313,6 +1313,54 @@ def test_arrangement_mail_never_sent_to_unit_head_in_any_case(app, monkeypatch):
     assert db.session.get(Employee, "1004").email.lower() in all_conf_targets
 
 
+def test_food_condition_and_multiselect_conditions(app):
+    """Approval chart supports multiselect conditions including 'Only if: Food arrangement requested'."""
+    c = app.test_client()
+    cfg_url = "/admin/apps/guest_house?tab=approvals"
+    html = as_user(c, "admin").get(cfg_url).get_data(as_text=True)
+    assert 'name="condition" value="needs_food"' in html
+    assert "Only if: Food arrangement requested" in html
+
+    top_node = ApprovalNode.query.filter_by(app_code="guest_house", parent_id=None).first()
+    res = as_user(c, "admin").post(cfg_url, data={
+        "action": "update",
+        "node_id": top_node.id,
+        "label": top_node.label,
+        "parent_id": "",
+        "condition": ["needs_hotel", "needs_food"],
+    })
+    assert res.status_code == 302
+    db.session.refresh(top_node)
+    assert top_node.condition_list == ["needs_hotel", "needs_food"]
+
+    updated_html = as_user(c, "admin").get(cfg_url).get_data(as_text=True)
+    assert "Only if: Hotel requested" in updated_html
+    assert "Only if: Food arrangement requested" in updated_html
+
+    # Requester 1005 is HOD; only top_node sits above them.
+    emp_1005 = db.session.get(Employee, "1005")
+    assert len(approvals.plan("guest_house", emp_1005, {"needs_hotel": False, "needs_food": False})) == 1  # Admin Head only
+    plan_food = approvals.plan("guest_house", emp_1005, {"needs_hotel": False, "needs_food": True})
+    assert [r["label"] for r in plan_food] == ["Admin Head approval", top_node.label]
+
+    # End-to-end submission with need_food=1 triggers the conditional node; need_food=0 skips it
+    from core.models import ApprovalTask
+    res_food = submit(as_user(c, "1005"), guests=1, need_guest_house="1", need_hotel="0",
+                      need_vehicle="0", need_food="1", need_ticket="0")
+    assert res_food.status_code == 302
+    req_food = latest()
+    tasks_food = ApprovalTask.query.filter_by(app_code="guest_house", ref_id=req_food.id).all()
+    assert top_node.label in [t.label for t in tasks_food]
+
+    res_nofood = submit(as_user(c, "1005"), guests=1, need_guest_house="1", need_hotel="0",
+                        need_vehicle="0", need_food="0", need_ticket="0")
+    assert res_nofood.status_code == 302
+    req_nofood = latest()
+    tasks_nofood = ApprovalTask.query.filter_by(app_code="guest_house", ref_id=req_nofood.id).all()
+    assert top_node.label not in [t.label for t in tasks_nofood]
+
+
+
 
 
 
