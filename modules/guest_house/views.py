@@ -141,10 +141,40 @@ def _get_hr_heads(req):
 
 def _get_unit_heads(req):
     """Find active Unit Head(s) for the request's site."""
+    site_id = _req_site_id(req)
     people = [m for n in _site_approval_nodes(req)
               if "unit head" in (n.label or "").lower()
               for m in n.members if m.is_active]
+    people.extend(holders(CODE, "unithead", site_id=site_id))
     return _dedupe_employees(people)
+
+
+def _unit_head_ids(req):
+    """Return all employee IDs identified as Unit Head (node, permission, task, or designation)."""
+    ids = {e.employee_id for e in _get_unit_heads(req) if getattr(e, "employee_id", None)}
+    for n in _site_approval_nodes(req):
+        if "unit head" in (n.label or "").lower():
+            for m in n.members:
+                if getattr(m, "employee_id", None):
+                    ids.add(m.employee_id)
+    for t in ApprovalTask.query.filter_by(app_code=CODE, ref_id=req.id).all():
+        if "unit head" in (t.label or "").lower():
+            if t.acted_by_id:
+                ids.add(t.acted_by_id)
+            for cand in getattr(t, "candidate_people", []) or []:
+                if getattr(cand, "employee_id", None):
+                    ids.add(cand.employee_id)
+    return ids
+
+
+def _is_unit_head(emp, unit_head_ids=None):
+    """Return True if an Employee record represents a Unit Head."""
+    if not emp or not hasattr(emp, "employee_id"):
+        return False
+    if unit_head_ids and emp.employee_id in unit_head_ids:
+        return True
+    desig = (getattr(emp, "designation", None) or "").strip().lower()
+    return "unit head" in desig
 
 
 def badge(emp):
@@ -290,7 +320,7 @@ def on_approval(ref_id, outcome, actor, remarks):
         desk_path = url_for("guest_house.desk", site_id=target_site_id) if target_site_id else url_for("guest_house.desk")
         desk_url = f"{base_url}{desk_path}"
         site_obj = req.site or (req.applicant.site if req.applicant else None)
-        site_suffix = f" ({site_obj.name})" if site_obj else ""
+        site_suffix = f" ({site_obj.name})" if site_obj else ""    
         desk_body = (
             f"Dear Administration Desk,\n\n"
             f"Guest requisition {req.req_no} has been approved.\n\n"
@@ -381,6 +411,7 @@ def _read_form(req):
     """Fill req + guests from the submitted form. Returns a list of errors."""
     with db.session.no_autoflush:  # half-filled guests must not be flushed by the lookups below
         return _read_form_fields(req)
+        
 
 
 def _read_form_fields(req):
@@ -1297,9 +1328,13 @@ def _ticket_attachments_for_request(req):
 
 
 def _send_arrangement_approval_request(req):
-    admin_heads = _get_admin_heads(req)
+    uh_ids = _unit_head_ids(req)
+    admin_heads = [p for p in _get_admin_heads(req) if not _is_unit_head(p, uh_ids)]
     if not admin_heads:
-        admin_heads = holders(CODE, "admin") or ([g.user] if g.user else [])
+        admin_heads = [p for p in (holders(CODE, "admin", site_id=_req_site_id(req)) or holders(CODE, "admin"))
+                       if not _is_unit_head(p, uh_ids)]
+    if not admin_heads and g.user and not _is_unit_head(g.user, uh_ids):
+        admin_heads = [g.user]
 
     base_url = ""
     from flask import has_request_context
@@ -1358,70 +1393,58 @@ def _send_arrangement_approval_request(req):
 
 
 def _collect_process_team_cc(req, actor=None, exclude_emails=None):
-    """Collect unique email targets (Employee objects or email strings) for all team roles in the process:
-    requester, approvers/hierarchy, Admin Head, HR Head, Admin Desk, and site Reception."""
+    """Collect unique email targets (Employee objects or email strings) for all team roles in the process
+    (excluding Unit Head in every case): requester, approvers/hierarchy, Admin Head, HR Head, Admin Desk, and site Reception."""
     excluded = {e.strip().lower() for e in (exclude_emails or []) if e}
     seen = set(excluded)
     team = []
 
+    site_id = _req_site_id(req)
+    uh_ids = _unit_head_ids(req)
+
+    # Emails belonging exclusively to Unit Head employees (never CC raw-email grants for those addresses)
+    uh_emails = set()
+    non_uh_emails = set()
+    for emp in Employee.query.filter(Employee.email.isnot(None)).all():
+        em = (emp.email or "").strip().lower()
+        if not em:
+            continue
+        if _is_unit_head(emp, uh_ids):
+            uh_emails.add(em)
+        else:
+            non_uh_emails.add(em)
+    uh_only_emails = uh_emails - non_uh_emails
+
     def _add(item):
         if not item:
+            return
+        if _is_unit_head(item, uh_ids):
             return
         raw_email = (getattr(item, "email", None) if hasattr(item, "email") else item) or ""
         em = raw_email.strip().lower()
         if not em or "@" not in em or "." not in em.split("@")[-1]:
+            return
+        if not hasattr(item, "employee_id") and em in uh_only_emails:
             return
         if em in seen:
             return
         seen.add(em)
         team.append(item)
 
-    site_id = _req_site_id(req)
-    admin_heads = _get_admin_heads(req)
-    hr_heads = _get_hr_heads(req)
-    desk_targets = _desk_targets(site_id=site_id)
-
-    protected_ids = {
-        eid for eid in (
-            getattr(req, "applicant_id", None),
-            getattr(actor, "employee_id", None) if actor else None,
-            getattr(req, "arranged_by_id", None),
-            *(getattr(e, "employee_id", None) for e in admin_heads),
-            *(getattr(e, "employee_id", None) for e in hr_heads),
-            *(getattr(t, "employee_id", None) for t in desk_targets if hasattr(t, "employee_id")),
-        )
-        if eid
-    }
-
-    unit_head_ids = {e.employee_id for e in _get_unit_heads(req) if getattr(e, "employee_id", None)}
-    for t in ApprovalTask.query.filter_by(app_code=CODE, ref_id=req.id).all():
-        if "unit head" in (t.label or "").lower():
-            if t.acted_by_id:
-                unit_head_ids.add(t.acted_by_id)
-            for cand in getattr(t, "candidate_people", []) or []:
-                if getattr(cand, "employee_id", None):
-                    unit_head_ids.add(cand.employee_id)
-
-    excluded_unit_head_ids = unit_head_ids - protected_ids
-
     _add(req.applicant)
     for emp in get_applicant_hierarchy(req):
-        desig = (getattr(emp, "designation", None) or "").strip().lower()
-        emp_id = getattr(emp, "employee_id", None)
-        if emp_id in excluded_unit_head_ids or (desig == "unit head" and emp_id not in protected_ids):
-            continue
         _add(emp)
-    for emp in admin_heads:
+    for emp in _get_admin_heads(req):
         _add(emp)
     if actor:
         _add(actor)
-    for emp in hr_heads:
+    for emp in _get_hr_heads(req):
         _add(emp)
     for em in holder_emails(CODE, "hrhead", site_id=site_id):
         _add(em)
     if req.arranged_by:
         _add(req.arranged_by)
-    for target in desk_targets:
+    for target in _desk_targets(site_id=site_id):
         _add(target)
     for em in holder_emails(CODE, "reception", site_id=site_id):
         _add(em)
@@ -1444,17 +1467,19 @@ def _execute_arrangement_approval(req, actor, remarks=""):
     ticket_attachments = _ticket_attachments_for_request(req)
     site_id = _req_site_id(req)
 
+    uh_ids = _unit_head_ids(req)
     # Create in-app notifications for Requester, Hierarchy, and Admin Desk (emails sent unified below)
-    hierarchy = get_applicant_hierarchy(req)
-    notify([req.applicant], CODE, req.id, subject_title, _link(req), details,
-           cc_people=hierarchy, email=False)
-    admin_dept = [e for e in _desk(site_id=site_id) if e.employee_id != req.applicant_id]
+    hierarchy = [e for e in get_applicant_hierarchy(req) if not _is_unit_head(e, uh_ids)]
+    if req.applicant and not _is_unit_head(req.applicant, uh_ids):
+        notify([req.applicant], CODE, req.id, subject_title, _link(req), details,
+               cc_people=hierarchy, email=False)
+    admin_dept = [e for e in _desk(site_id=site_id) if e.employee_id != req.applicant_id and not _is_unit_head(e, uh_ids)]
     if admin_dept:
         notify(admin_dept, CODE, req.id, subject_title, _link(req), details, email=False)
 
     # Send confirmation email:
-    # - When Guest email(s) exist: To = Guest(s), CC = entire process team (Requester, Approvers, Admin Head, Admin Desk, Reception)
-    # - Otherwise: To = Requester, CC = rest of process team
+    # - When Guest email(s) exist: To = Guest(s), CC = entire process team (excluding Unit Head)
+    # - Otherwise: To = Requester (unless Unit Head), CC = rest of process team (excluding Unit Head)
     guest_emails = [x.email.strip() for x in req.guests if x.email and '@' in x.email and '.' in x.email.split('@')[-1]]
     unique_guest_emails = list(dict.fromkeys(guest_emails))
     mail_kw = {"html_body": html_details}
@@ -1465,11 +1490,16 @@ def _execute_arrangement_approval(req, actor, remarks=""):
         team_cc = _collect_process_team_cc(req, actor=actor, exclude_emails=unique_guest_emails)
         mail_kw["cc"] = team_cc
         send_mail(unique_guest_emails, subject_title, details, **mail_kw)
-    else:
-        app_email = (req.applicant.email or "").strip().lower() if req.applicant and req.applicant.email else ""
+    elif req.applicant and not _is_unit_head(req.applicant, uh_ids):
+        app_email = (req.applicant.email or "").strip().lower() if req.applicant.email else ""
         team_cc = _collect_process_team_cc(req, actor=actor, exclude_emails=[app_email] if app_email else [])
         mail_kw["cc"] = team_cc
         send_mail([req.applicant], subject_title, details, **mail_kw)
+    else:
+        team_cc = _collect_process_team_cc(req, actor=actor)
+        if team_cc:
+            mail_kw["cc"] = team_cc[1:]
+            send_mail([team_cc[0]], subject_title, details, **mail_kw)
 
     # 5. Notify Guest House Owner / Caretaker (ONLY when their guest house is booked)
     gh_guests_map = {}
@@ -1533,7 +1563,9 @@ def _execute_arrangement_rejection(req, actor, remarks=""):
         + f"Please review and revise the arrangements in One Nest.\n\n"
         f"Best regards,\nAdmin"
     )
-    notify(_desk_targets(site_id=_req_site_id(req)), CODE, req.id, f"{req.req_no}: arrangement returned by Admin Head",
+    uh_ids = _unit_head_ids(req)
+    desk_targets = [t for t in _desk_targets(site_id=_req_site_id(req)) if not _is_unit_head(t, uh_ids)]
+    notify(desk_targets, CODE, req.id, f"{req.req_no}: arrangement returned by Admin Head",
            url_for("guest_house.arrange", req_id=req.id), desk_body, kind="action")
 
     db.session.commit()

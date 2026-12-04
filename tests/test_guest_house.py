@@ -1241,6 +1241,79 @@ def test_approval_emails_include_no_mobile_note(app, monkeypatch):
         assert "cannot be approved or rejected from a mobile device" in m["html_body"]
 
 
+def test_arrangement_mail_never_sent_to_unit_head_in_any_case(app, monkeypatch):
+    """Arrangement approval & confirmation emails must NEVER go to Unit Head (even if requester, hrhead, desk, or admin)."""
+    from core.models import AppGrant
+    import core.approvals as core_approvals
+    import modules.guest_house.views as gh_views
+    import core.notify as core_notify
+
+    sent_emails = []
+
+    def fake_send_mail(recipients, subject, body, html_body=None, cc=None, attachments=None, **kw):
+        sent_emails.append({
+            "recipients": recipients or [],
+            "subject": subject,
+            "cc": cc or [],
+        })
+        return True
+
+    monkeypatch.setattr(core_approvals, "send_mail", fake_send_mail)
+    monkeypatch.setattr(gh_views, "send_mail", fake_send_mail)
+    monkeypatch.setattr(core_notify, "send_mail", fake_send_mail)
+
+    c = app.test_client()
+    unit_head = db.session.get(Employee, "1001")
+    unit_head.designation = "VP & Unit Head - Jaigarh"
+    db.session.add(AppGrant(app_code="guest_house", permission="hrhead", subject_type="employee",
+                            subject_value="1001", site_id=unit_head.site_id))
+    db.session.add(AppGrant(app_code="guest_house", permission="desk", subject_type="email",
+                            subject_value=unit_head.email, site_id=unit_head.site_id))
+    db.session.add(AppGrant(app_code="guest_house", permission="admin", subject_type="employee",
+                            subject_value="1001", site_id=unit_head.site_id))
+    db.session.commit()
+
+    # Even when Unit Head submits a request without guest email
+    res = submit(as_user(c, "1001"), guests=1, need_guest_house="1", need_hotel="0",
+                 need_vehicle="0", need_food="0", need_ticket="0", g_email=[""])
+    assert res.status_code == 302
+    req = latest()
+    assert req.status == "approved"  # top of org chart
+
+    room_101 = Room.query.filter_by(room_no="101").one()
+    sent_emails.clear()
+    res_arr = as_user(c, "1004").post(
+        f"/apps/guest_house/requests/{req.id}/arrange",
+        data=arrange_form(req, [room_101]),
+    )
+    assert res_arr.status_code == 302
+
+    def _all_emails(mail_list):
+        out = set()
+        for m in mail_list:
+            for item in (m["recipients"] + m["cc"]):
+                em = (getattr(item, "email", None) if hasattr(item, "email") else str(item)) or ""
+                if em:
+                    out.add(em.strip().lower())
+        return out
+
+    arr_appr_mails = [m for m in sent_emails if "Arrangement Approval Needed" in m["subject"]]
+    assert arr_appr_mails
+    assert unit_head.email.lower() not in _all_emails(arr_appr_mails)
+
+    sent_emails.clear()
+    as_user(c, "1003").post(f"/apps/guest_house/requests/{req.id}/arrangement-decide", data={"action": "approve"})
+    assert latest().status == "arranged"
+
+    conf_mails = [m for m in sent_emails if "arrangements confirmed" in m["subject"]]
+    assert conf_mails
+    all_conf_targets = _all_emails(conf_mails)
+    assert unit_head.email.lower() not in all_conf_targets
+    assert db.session.get(Employee, "1003").email.lower() in all_conf_targets
+    assert db.session.get(Employee, "1004").email.lower() in all_conf_targets
+
+
+
 
 
 
