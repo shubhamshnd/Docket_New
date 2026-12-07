@@ -55,8 +55,10 @@ def test_site_scoped_configuration_and_isolation(app):
 
     # Admin adds apps for JSW Dharamtar directly via Configuration (?tab=apps)
     assert as_user(c, "admin", site_dhr.id).get("/admin/apps").status_code == 200
-    for tab_q in ("", "?tab=apps", "?tab=emp_access", "?tab=access", "?tab=settings"):
-        assert as_user(c, "admin", site_dhr.id).get(f"/admin/apps/other_apps{tab_q}").status_code == 200
+    for tab_q in ("", "?tab=apps", "?tab=emp_access", "?tab=settings"):
+        res_tab = as_user(c, "admin", site_dhr.id).get(f"/admin/apps/other_apps{tab_q}")
+        assert res_tab.status_code == 200
+        assert "Module Permissions" not in res_tab.get_data(as_text=True)
 
     assert _add_app_via_config(c, site_dhr.id, "PB", "Port Bird", "https://dpplportbird.jsw.in/login", "#e8709f", "1").status_code == 302
     assert _add_app_via_config(c, site_dhr.id, "DL", "DIGITAL LOGBOOK", "http://172.21.25.29:8003  /", "#d9636c", "2").status_code == 302

@@ -344,6 +344,8 @@ def app_config(code):
     if code == "other_apps":
         from modules.other_apps.models import ensure_other_apps_ready
         ensure_other_apps_ready()
+        if tab == "access":
+            tab = "emp_access"
 
     if request.method == "POST":
         if code == "other_apps" and tab == "apps":
