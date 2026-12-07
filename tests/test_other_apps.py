@@ -49,18 +49,30 @@ def test_site_scoped_configuration_and_isolation(app):
 
     c = app.test_client()
 
-    # Initially no site has configured apps -> Other Applications is hidden on Home for both sites
-    assert "Other Applications" not in as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
-    assert "Other Applications" not in as_user(c, "admin", site_dhr.id).get("/").get_data(as_text=True)
+    # Initially no site has configured apps -> Port Bird is absent on Home for both sites
+    assert "Port Bird" not in as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
+    assert "Port Bird" not in as_user(c, "admin", site_dhr.id).get("/").get_data(as_text=True)
 
     # Admin adds apps for JSW Dharamtar directly via Configuration (?tab=apps)
+    assert as_user(c, "admin", site_dhr.id).get("/admin/apps").status_code == 200
+    for tab_q in ("", "?tab=apps", "?tab=emp_access", "?tab=access", "?tab=settings"):
+        assert as_user(c, "admin", site_dhr.id).get(f"/admin/apps/other_apps{tab_q}").status_code == 200
+
     assert _add_app_via_config(c, site_dhr.id, "PB", "Port Bird", "https://dpplportbird.jsw.in/login", "#e8709f", "1").status_code == 302
     assert _add_app_via_config(c, site_dhr.id, "DL", "DIGITAL LOGBOOK", "http://172.21.25.29:8003  /", "#d9636c", "2").status_code == 302
     assert _add_app_via_config(c, site_dhr.id, "SM", "Scrap Management", "172.21.25.30:5001/login", "#5b8def", "3").status_code == 302
 
-    # Hidden on Jaigarh Port, visible on JSW Dharamtar
-    assert "Other Applications" not in as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
-    assert "Other Applications" in as_user(c, "admin", site_dhr.id).get("/").get_data(as_text=True)
+    # Hidden on Jaigarh Port, rendered directly on JSW Dharamtar Home screen using Home .tile UI (no dark launch-deck UI)
+    jgd_home = as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
+    assert "Port Bird" not in jgd_home
+
+    dhr_home = as_user(c, "admin", site_dhr.id).get("/").get_data(as_text=True)
+    assert "Port Bird" in dhr_home
+    assert "DIGITAL LOGBOOK" in dhr_home
+    assert "Scrap Management" in dhr_home
+    assert "class=\"tile\"" in dhr_home
+    assert "class=\"tile-box\"" in dhr_home
+    assert "launch-deck" not in dhr_home
 
     pb = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Port Bird").one()
     dl = ExternalApp.query.filter_by(site_id=site_dhr.id, name="DIGITAL LOGBOOK").one()
@@ -73,6 +85,8 @@ def test_site_scoped_configuration_and_isolation(app):
     assert "Port Bird" in deck_html
     assert "DIGITAL LOGBOOK" in deck_html
     assert "Scrap Management" in deck_html
+    assert "class=\"tile-box\"" in deck_html
+    assert "launch-deck" not in deck_html
 
 
 def test_per_user_access_ticking_via_config_and_employee_edit(app):
@@ -99,10 +113,10 @@ def test_per_user_access_ticking_via_config_and_employee_edit(app):
     port_bird = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Port Bird").one()
     gate_pass = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Gate Pass").one()
 
-    # Before any tick: Pranay sees Guest Requisition Form, not Other Applications
+    # Before any tick: Pranay sees Guest Requisition Form, none of the external apps
     pranay_home_before = as_user(c, "4070156").get("/").get_data(as_text=True)
     assert "Guest Requisition Form" in pranay_home_before
-    assert "Other Applications" not in pranay_home_before
+    assert "Port Bird" not in pranay_home_before
     assert as_user(c, "4070156").get("/apps/other_apps/").status_code == 403
 
     # Admin ticks ONLY Port Bird via Configuration (?tab=emp_access)
@@ -113,15 +127,19 @@ def test_per_user_access_ticking_via_config_and_employee_edit(app):
     })
     assert res_save.status_code == 302
 
-    # Pranay now sees Other Applications on Home and ONLY Port Bird inside Launch Deck
-    assert "Other Applications" in as_user(c, "4070156").get("/").get_data(as_text=True)
+    # Pranay now sees ONLY Port Bird directly on Home (with unique SVG logo) and in /apps/other_apps/
+    pranay_home_after = as_user(c, "4070156").get("/").get_data(as_text=True)
+    assert "Port Bird" in pranay_home_after
+    assert "https://dpplportbird.jsw.in/login" in pranay_home_after
+    assert "Gate Pass" not in pranay_home_after
+    assert "Canteen Management" not in pranay_home_after
+    assert "<svg viewBox=\"0 0 120 120\"" in pranay_home_after
+
     deck_html = as_user(c, "4070156").get("/apps/other_apps/").get_data(as_text=True)
     assert "Port Bird" in deck_html
-    assert "https://dpplportbird.jsw.in/login" in deck_html
     assert "Gate Pass" not in deck_html
-    assert "Canteen Management" not in deck_html
 
-    # Admin adds Gate Pass via Employee Edit page -> Pranay sees Port Bird & Gate Pass only
+    # Admin adds Gate Pass via Employee Edit page -> Pranay sees Port Bird & Gate Pass on Home
     res_emp = as_user(c, "admin", site_dhr.id).post("/admin/employees/4070156", data={
         "name": "PRANAY SATAM",
         "department": "INFORMATION TECHNOLOGY",
@@ -132,12 +150,12 @@ def test_per_user_access_ticking_via_config_and_employee_edit(app):
         "other_app_ids": [str(port_bird.id), str(gate_pass.id)],
     })
     assert res_emp.status_code == 302
-    deck_html_2 = as_user(c, "4070156").get("/apps/other_apps/").get_data(as_text=True)
-    assert "Port Bird" in deck_html_2
-    assert "Gate Pass" in deck_html_2
-    assert "Canteen Management" not in deck_html_2
+    home_html_2 = as_user(c, "4070156").get("/").get_data(as_text=True)
+    assert "Port Bird" in home_html_2
+    assert "Gate Pass" in home_html_2
+    assert "Canteen Management" not in home_html_2
 
-    # Unticking all apps removes Other Applications again
+    # Unticking all apps removes them from Home again
     as_user(c, "admin", site_dhr.id).post("/admin/employees/4070156", data={
         "name": "PRANAY SATAM",
         "department": "INFORMATION TECHNOLOGY",
@@ -146,7 +164,9 @@ def test_per_user_access_ticking_via_config_and_employee_edit(app):
         "status": "Active",
         "has_other_apps_section": "1",
     })
-    assert "Other Applications" not in as_user(c, "4070156").get("/").get_data(as_text=True)
+    home_cleared = as_user(c, "4070156").get("/").get_data(as_text=True)
+    assert "Port Bird" not in home_cleared
+    assert "Gate Pass" not in home_cleared
 
 
 def test_config_update_url_sanitization_and_department_grant(app):

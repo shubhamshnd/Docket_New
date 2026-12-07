@@ -371,6 +371,7 @@ def app_config(code):
                      .all()) if curr_site_id else []
         emp_id = (request.values.get("employee_id") or "").strip()
         ext_ctx = _access_context(curr_site_id, emp_id)
+        ext_ctx.pop("departments", None)
     grants_q = AppGrant.query.filter_by(app_code=code)
     if curr_site_id:
         grants_q = grants_q.filter((AppGrant.site_id == curr_site_id) | (AppGrant.site_id.is_(None)))

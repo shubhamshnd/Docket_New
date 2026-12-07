@@ -1,35 +1,66 @@
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
+{% from "_icons.html" import icon, external_app_icon %}
 {% block title %}My Access{% endblock %}
 {% block main_class %}{% endblock %}
 {% block content %}
 <div class="home-head">
   <h1>My Access</h1>
-  {% if banner %}
-    <a class="notice" href="{{ banner_url or '#' }}">{{ banner }}{% if banner_url %} <b>Click here</b>{% endif %}</a>
-  {% endif %}
+  <div class="row">
+    {% if ext_apps and ext_apps|length > 4 %}
+      <input type="search" id="homeTileSearch" placeholder="Search applications…" aria-label="Search applications" style="width:240px;height:34px;font-size:13px">
+    {% endif %}
+    {% if banner %}
+      <a class="notice" href="{{ banner_url or '#' }}">{{ banner }}{% if banner_url %} <b>Click here</b>{% endif %}</a>
+    {% endif %}
+  </div>
 </div>
-<div class="tiles">
-  <a class="tile" href="{{ url_for('main.tasks') }}">
+<div class="tiles" id="homeTiles">
+  <a class="tile" href="{{ url_for('main.tasks') }}" data-name="requests & tasks">
     <div class="tile-wrap"><div class="tile-box">{{ icon('tasks') }}</div>
       {% if task_count %}<span class="tile-badge" aria-label="{{ task_count }} pending">{{ task_count }}</span>{% endif %}</div>
     Requests &amp; Tasks
   </a>
-  {% for app in apps %}
-    <a class="tile" href="{{ url_for(app.home_endpoint) }}" title="{{ app.description }}">
+  {% for app in apps if app.code != 'other_apps' %}
+    <a class="tile" href="{{ url_for(app.home_endpoint) }}" title="{{ app.description }}" data-name="{{ app.name|lower }}">
       <div class="tile-wrap"><div class="tile-box">{{ icon(app.icon) }}</div>
         {% if badges[app.code] %}<span class="tile-badge">{{ badges[app.code] }}</span>{% endif %}</div>
       {{ app.name }}
     </a>
   {% endfor %}
+  {% for ext in ext_apps %}
+    {% if ext.launch_url %}
+    <a class="tile" href="{{ ext.launch_url }}" target="_blank" rel="noopener noreferrer" title="{{ ext.display_url }}" data-name="{{ (ext.name ~ ' ' ~ ext.display_url)|lower }}">
+      <div class="tile-wrap"><div class="tile-box">{{ external_app_icon(ext.name, ext.code, ext.color) }}</div></div>
+      {{ ext.name }}
+    </a>
+    {% else %}
+    <span class="tile tile-off" title="URL not configured yet" data-name="{{ ext.name|lower }}">
+      <div class="tile-wrap"><div class="tile-box">{{ external_app_icon(ext.name, ext.code, ext.color) }}</div></div>
+      {{ ext.name }}
+    </span>
+    {% endif %}
+  {% endfor %}
   {% if current_user.is_superadmin or app_admin_anywhere() %}
-  <a class="tile" href="{{ url_for('admin.index') }}">
+  <a class="tile" href="{{ url_for('admin.index') }}" data-name="administration">
     <div class="tile-wrap"><div class="tile-box">{{ icon('admin') }}</div></div>
     Administration
   </a>
   {% endif %}
 </div>
-{% if not apps %}
+{% if not apps and not ext_apps %}
   <p class="muted" style="margin-top:40px">No applications have been opened to you yet. Ask your administrator for access.</p>
 {% endif %}
+<script>
+(() => {
+  const s = document.getElementById("homeTileSearch");
+  const grid = document.getElementById("homeTiles");
+  if (!s || !grid) return;
+  s.addEventListener("input", () => {
+    const q = s.value.trim().toLowerCase();
+    grid.querySelectorAll(".tile").forEach(t => {
+      t.style.display = (!q || (t.dataset.name || "").includes(q)) ? "" : "none";
+    });
+  });
+})();
+</script>
 {% endblock %}
