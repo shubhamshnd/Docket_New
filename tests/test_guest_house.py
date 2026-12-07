@@ -1360,6 +1360,75 @@ def test_food_condition_and_multiselect_conditions(app):
     assert top_node.label not in [t.label for t in tasks_nofood]
 
 
+def test_requirement_visibility_checkboxes(app):
+    """Admin Settings checkboxes show/hide Guest house, Hotel, Vehicle, Food, and Ticket in the form UI per site."""
+    from core.models import Site
+    site_jgd = Site.query.filter_by(code="5110").one()
+    site_dhr = Site.query.filter_by(code="5130").one()
+
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["emp_id"] = "admin"
+        s["active_site_id"] = site_dhr.id
+
+    settings_url = "/admin/apps/guest_house?tab=settings"
+    cfg_html = c.get(settings_url).get_data(as_text=True)
+    for key in ("show_guest_house", "show_hotel", "show_vehicle", "show_food", "show_ticket"):
+        assert f'type="checkbox" name="{key}"' in cfg_html
+
+    # Uncheck Hotel and Food for Dharamtar only
+    res_save = c.post(settings_url, data={
+        "enabled": "1",
+        "request_prefix": "GR",
+        "max_guests": "25",
+        "max_stay_days": "30",
+        "min_notice_hours": "0",
+        "allow_backdated": "0",
+        "notify_desk_on_submit": "0",
+        "show_guest_house": "1",
+        "show_vehicle": "1",
+        "show_ticket": "1",
+    })
+    assert res_save.status_code == 302
+
+    # Dharamtar user does not see Hotel or Food in UI
+    dhr_user = Employee(employee_id="DHR1", name="Dharamtar User", department="HR & Admin",
+                        site_id=site_dhr.id, status="Active", source="manual")
+    db.session.add(dhr_user)
+    db.session.commit()
+
+    form_dhr = as_user(c, "DHR1").get("/apps/guest_house/requests/new").get_data(as_text=True)
+    assert "Guest house required?" in form_dhr
+    assert "Vehicle required?" in form_dhr
+    assert "Travel ticket?" in form_dhr
+    assert "Hotel stay required?" not in form_dhr
+    assert "Food arrangement?" not in form_dhr
+
+    # Jaigarh user still sees all 5 requirement rows
+    form_jgd = as_user(c, "1007").get("/apps/guest_house/requests/new").get_data(as_text=True)
+    assert "Hotel stay required?" in form_jgd
+    assert "Food arrangement?" in form_jgd
+
+    # Server ignores hidden Hotel/Food flags even if posted
+    res_post = submit(as_user(c, "1007"), guests=1, need_guest_house="1", need_hotel="1",
+                      need_vehicle="0", need_food="1", need_ticket="0")
+    # 1007 is on Jaigarh so need_hotel=1 works there (needs remark only if both)
+    assert res_post.status_code == 200  # split remark required on Jaigarh
+
+    # Add approval node on Dharamtar so DHR1 can submit
+    db.session.add(ApprovalNode(app_code="guest_house", site_id=site_dhr.id, label="DHR Admin",
+                                entry_all=True, members=[db.session.get(Employee, "1003")]))
+    db.session.commit()
+    res_dhr_post = submit(as_user(c, "DHR1"), guests=1, need_guest_house="1", need_hotel="1",
+                          need_vehicle="0", need_food="1", need_ticket="0")
+    assert res_dhr_post.status_code == 302
+    req_dhr = latest()
+    assert req_dhr.need_guest_house is True
+    assert req_dhr.need_hotel is False
+    assert req_dhr.need_food is False
+
+
+
 
 
 

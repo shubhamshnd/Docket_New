@@ -71,16 +71,23 @@ def discover(flask_app):
         flask_app.register_blueprint(appdef.blueprint, url_prefix=f"/apps/{appdef.code}")
 
 
-def get_setting(app_code, key):
+def get_setting(app_code, key, site_id=None):
+    from flask import g, has_request_context
     from core.models import AppSetting
+    sid = site_id if site_id is not None else (getattr(g, "site_id", None) if has_request_context() else None)
+    if sid:
+        site_row = db.session.get(AppSetting, (app_code, f"{key}__site_{sid}"))
+        if site_row is not None:
+            return site_row.data
     row = db.session.get(AppSetting, (app_code, key))
     if row is not None:
         return row.data
     return APPS[app_code].all_settings[key]["default"]
 
 
-def set_setting(app_code, key, value):
+def set_setting(app_code, key, value, site_id=None):
     from core.models import AppSetting
-    row = db.session.get(AppSetting, (app_code, key)) or AppSetting(app_code=app_code, key=key)
+    db_key = f"{key}__site_{site_id}" if site_id else key
+    row = db.session.get(AppSetting, (app_code, db_key)) or AppSetting(app_code=app_code, key=db_key)
     row.value = json.dumps(value)
     db.session.add(row)

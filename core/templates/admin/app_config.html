@@ -331,15 +331,25 @@
 {% else %}
 <form method="post" class="card" style="max-width:760px">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div style="margin-bottom:14px;font-size:14px;font-weight:600">
+    Settings for Site: <span class="badge b-arranged" style="font-size:12.5px;padding:3px 8px">{{ g.site.name if g.site else 'Global' }}</span>
+  </div>
   {% for key, spec in app.all_settings.items() %}
     <div class="field">
-      <label>{{ spec.label }}</label>
-      {% if spec.type == 'bool' %}
-        <select name="{{ key }}" style="max-width:160px"><option value="1" {{ 'selected' if settings[key] }}>Yes</option><option value="0" {{ 'selected' if not settings[key] }}>No</option></select>
-      {% elif spec.type == 'choice' %}
-        <select name="{{ key }}">{% for c in spec.choices %}<option {{ 'selected' if settings[key] == c }}>{{ c }}</option>{% endfor %}</select>
+      {% if spec.type == 'checkbox' %}
+        <label style="display:inline-flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;margin:0">
+          <input type="checkbox" name="{{ key }}" value="1" {{ 'checked' if settings[key] }} style="width:auto;height:auto">
+          <span>{{ spec.label }}</span>
+        </label>
       {% else %}
-        <input type="{{ 'number' if spec.type == 'int' else 'text' }}" name="{{ key }}" value="{{ settings[key] }}" style="max-width:260px">
+        <label>{{ spec.label }}</label>
+        {% if spec.type == 'bool' %}
+          <select name="{{ key }}" style="max-width:160px"><option value="1" {{ 'selected' if settings[key] }}>Yes</option><option value="0" {{ 'selected' if not settings[key] }}>No</option></select>
+        {% elif spec.type == 'choice' %}
+          <select name="{{ key }}">{% for c in spec.choices %}<option {{ 'selected' if settings[key] == c }}>{{ c }}</option>{% endfor %}</select>
+        {% else %}
+          <input type="{{ 'number' if spec.type == 'int' else 'text' }}" name="{{ key }}" value="{{ settings[key] }}" style="max-width:260px">
+        {% endif %}
       {% endif %}
       {% if spec.help %}<div class="help">{{ spec.help }}</div>{% endif %}
     </div>

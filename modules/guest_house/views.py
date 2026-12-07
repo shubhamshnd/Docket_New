@@ -414,6 +414,18 @@ def _read_form(req):
         
 
 
+def _requirement_flags(site_id=None):
+    """Per-site UI visibility flags for Guest Requisition form requirements."""
+    sid = site_id if site_id is not None else g.get("site_id")
+    return {
+        "need_guest_house": bool(get_setting(CODE, "show_guest_house", site_id=sid)),
+        "need_hotel": bool(get_setting(CODE, "show_hotel", site_id=sid)),
+        "need_vehicle": bool(get_setting(CODE, "show_vehicle", site_id=sid)),
+        "need_food": bool(get_setting(CODE, "show_food", site_id=sid)),
+        "need_ticket": bool(get_setting(CODE, "show_ticket", site_id=sid)),
+    }
+
+
 def _read_form_fields(req):
     f = request.form
     errors = []
@@ -428,8 +440,9 @@ def _read_form_fields(req):
     # expenses_by is set by Admin Desk, default to existing or Company
     if not req.expenses_by:
         req.expenses_by = "Company"
+    req_flags = _requirement_flags(_req_site_id(req))
     for need in NEEDS:
-        setattr(req, need, f.get(need) == "1")
+        setattr(req, need, (f.get(need) == "1") if req_flags.get(need, True) else False)
     for note in ("vehicle_note", "food_note", "ticket_note", "other_note"):
         setattr(req, note, f.get(note, "").strip())
 
@@ -719,7 +732,8 @@ def _form_page(req, errors=(), copy_of=None):
                                visit_types=vt, max_guests=get_setting(CODE, "max_guests"),
                                allow_backdated=allow_backdated, min_arrival=min_arrival, min_departure=min_departure,
                                locations=get_locations(), food_locations=get_food_locations(),
-                               airports=get_airports(), railway_stations=get_railway_stations())
+                               airports=get_airports(), railway_stations=get_railway_stations(),
+                               req_flags=_requirement_flags(_req_site_id(req)))
 
 
 @bp.route("/requests/new", methods=["GET", "POST"])

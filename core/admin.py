@@ -408,7 +408,8 @@ def app_config(code):
 
     return render_template(
         "admin/app_config.html", app=app, tab=tab, grants=grants, names=names, subject_types=SUBJECT_TYPES,
-        departments=all_departments(site_id=g.get("site_id")), settings={k: get_setting(code, k) for k in app.all_settings},
+        departments=all_departments(site_id=g.get("site_id")),
+        settings={k: get_setting(code, k, site_id=curr_site_id) for k in app.all_settings},
         roots=[n for n in nodes if n.parent_id is None], nodes=nodes, preview_emp=preview_emp, preview=preview,
         people=people, guest_houses=guest_houses, hotels=hotels,
         sites=Site.query.filter_by(is_active=True).order_by(Site.name).all(),
@@ -544,9 +545,10 @@ def _save_chart(app):
 
 
 def _save_settings(app):
+    curr_site_id = g.get("site_id")
     for key, spec in app.all_settings.items():
         raw = request.form.get(key)
-        if spec["type"] == "bool":
+        if spec["type"] in ("bool", "checkbox"):
             value = raw == "1"
         elif spec["type"] == "int":
             try:
@@ -558,7 +560,7 @@ def _save_settings(app):
             value = raw if raw in spec["choices"] else spec["default"]
         else:
             value = (raw or "").strip()
-        set_setting(app.code, key, value)
+        set_setting(app.code, key, value, site_id=curr_site_id)
 
 
 # ---------------------------------------------------------------- sites
