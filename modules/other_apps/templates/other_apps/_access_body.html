@@ -1,0 +1,156 @@
+<div class="grid g2" style="align-items:start">
+  <!-- Left: Per-Employee App Checkboxes -->
+  <section class="card">
+    <h2>Tick Applications for an Employee</h2>
+    <p class="help">Choose an employee at <b>{{ site.name if site else 'this site' }}</b> and tick the applications they should see.</p>
+
+    <form method="get" class="row" style="margin:12px 0 14px">
+      {% if hidden_tab %}<input type="hidden" name="tab" value="{{ hidden_tab }}">{% endif %}
+      <select name="employee_id" style="flex:1" onchange="this.form.submit()" aria-label="Select employee">
+        <option value="">-- Choose employee --</option>
+        {% for e in site_employees %}
+          <option value="{{ e.employee_id }}" {{ 'selected' if selected_emp and selected_emp.employee_id == e.employee_id }}>
+            {{ e.name }} ({{ e.employee_id }}){% if e.department %} · {{ e.department }}{% endif %}
+          </option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-sm">Load</button>
+    </form>
+
+    <form method="get" class="row" style="margin-bottom:14px">
+      {% if hidden_tab %}<input type="hidden" name="tab" value="{{ hidden_tab }}">{% endif %}
+      <input type="text" name="employee_id" data-emp value="{{ selected_emp.employee_id if selected_emp else '' }}" placeholder="Or search employee by name or ID…" style="flex:1">
+      <button class="btn btn-sm">Open</button>
+    </form>
+
+    {% if selected_emp %}
+    <form method="post" id="empAppForm">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="save_emp">
+      <input type="hidden" name="employee_id" value="{{ selected_emp.employee_id }}">
+
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;padding:8px 10px;background:#f8fafc;border:1px solid var(--border);border-radius:6px">
+        <div>
+          <b>{{ selected_emp.name }}</b> <span class="muted small">({{ selected_emp.employee_id }})</span>
+          {% if selected_emp.department %}<div class="small muted">{{ selected_emp.department }}</div>{% endif %}
+        </div>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn btn-sm" onclick="toggleAllApps(true)">Tick All</button>
+          <button type="button" class="btn btn-sm" onclick="toggleAllApps(false)">Clear All</button>
+        </div>
+      </div>
+
+      <input type="search" id="empAppFilter" placeholder="Filter applications…" style="margin-bottom:8px;height:32px;font-size:13px">
+
+      <div style="max-height:420px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px">
+        {% for a in site_apps %}
+        {% set checked = a.id in emp_direct_ids %}
+        {% set inherited = a.id in emp_inherited_ids %}
+        <label class="row emp-app-row" data-name="{{ (a.name ~ ' ' ~ a.code ~ ' ' ~ a.display_url)|lower }}" style="padding:6px 4px;border-bottom:1px solid #f1f5f9;margin:0;cursor:pointer;justify-content:space-between;flex-wrap:nowrap">
+          <span class="row" style="gap:8px;flex-wrap:nowrap;min-width:0">
+            <input type="checkbox" name="app_ids" value="{{ a.id }}" {{ 'checked' if checked }} style="width:auto;height:auto;flex-shrink:0">
+            <span class="badge" style="background:#0f172a;color:{{ a.color }};font-weight:700;flex-shrink:0">{{ a.code }}</span>
+            <span style="font-size:13px;font-weight:500">{{ a.name }}</span>
+          </span>
+          <span class="small muted" style="white-space:nowrap;flex-shrink:0">
+            {% if inherited %}<span class="badge b-approved">via Dept / Everyone</span>{% elif a.display_url %}{{ a.display_url }}{% else %}No URL{% endif %}
+          </span>
+        </label>
+        {% else %}
+        <p class="muted small">No active applications configured for this site.</p>
+        {% endfor %}
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <button class="btn btn-primary">Save Access for {{ selected_emp.name }}</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="muted small">Select an employee above (for example, Pranay Satam) to tick or untick individual applications.</p>
+    {% endif %}
+  </section>
+
+  <!-- Right: Group Grants & Per-App Access Overview -->
+  <div class="stack">
+    <section class="card">
+      <h2>Grant by Department or Everyone</h2>
+      <p class="help">Optionally grant selected applications to a whole department or everyone at {{ site.name if site else 'this site' }}.</p>
+      <form method="post" class="stack grant-group-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="add_group_grant">
+        <div class="row">
+          <select name="subject_type" data-switch=".grant-group-form" style="max-width:150px">
+            <option value="department">Department</option>
+            <option value="all">Everyone</option>
+          </select>
+          <span data-when="department" style="flex:1">
+            <select name="department">
+              {% for d in departments %}<option>{{ d }}</option>{% endfor %}
+            </select>
+          </span>
+          <span data-when="all" class="small muted">All active employees at {{ site.name if site else 'this site' }}</span>
+        </div>
+        <div style="max-height:170px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:6px 10px">
+          {% for a in site_apps %}
+          <label style="font-weight:400;margin:3px 0"><input type="checkbox" name="app_ids" value="{{ a.id }}" style="width:auto;height:auto"> {{ a.name }}</label>
+          {% endfor %}
+        </div>
+        <div><button class="btn btn-sm btn-primary">Apply Group Access</button></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Current Access Summary</h2>
+      <div class="tbl-wrap" style="max-height:380px;overflow-y:auto">
+        <table class="tbl compact">
+          <thead><tr><th>Application</th><th>Who has access</th></tr></thead>
+          <tbody>
+            {% for a in site_apps %}
+            <tr>
+              <td><b style="font-size:12.5px">{{ a.name }}</b></td>
+              <td class="small">
+                {% for gr in grants_by_app.get(a.id, []) %}
+                <form method="post" style="display:inline-flex;align-items:center;gap:4px;margin:2px 4px 2px 0;background:#f1f5f9;padding:2px 6px;border-radius:10px">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input type="hidden" name="action" value="remove_grant">
+                  <input type="hidden" name="grant_id" value="{{ gr.id }}">
+                  {% if selected_emp %}<input type="hidden" name="employee_id" value="{{ selected_emp.employee_id }}">{% endif %}
+                  <span>
+                    {% if gr.subject_type == 'all' %}Everyone
+                    {% elif gr.subject_type == 'department' %}Dept: {{ gr.subject_value }}
+                    {% elif gr.subject_type == 'employee' %}{{ emp_names.get(gr.subject_value, gr.subject_value) }} ({{ gr.subject_value }})
+                    {% else %}{{ gr.subject_value }}{% endif %}
+                  </span>
+                  <button class="btn-link small" title="Remove" style="color:var(--bad);font-weight:700">×</button>
+                </form>
+                {% else %}
+                <span class="muted">Nobody assigned</span>
+                {% endfor %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+function toggleAllApps(checked) {
+  document.querySelectorAll("#empAppForm input[name='app_ids']").forEach(cb => {
+    const row = cb.closest(".emp-app-row");
+    if (!row || row.style.display !== "none") cb.checked = checked;
+  });
+}
+(() => {
+  const f = document.getElementById("empAppFilter");
+  if (!f) return;
+  f.addEventListener("input", () => {
+    const q = f.value.trim().toLowerCase();
+    document.querySelectorAll("#empAppForm .emp-app-row").forEach(r => {
+      r.style.display = (!q || (r.dataset.name || "").includes(q)) ? "flex" : "none";
+    });
+  });
+})();
+</script>

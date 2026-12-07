@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Other Applications - Manage Apps{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="crumbs"><a href="{{ url_for('main.home') }}">Home</a> / <a href="{{ url_for('other_apps.index') }}">Other Applications</a> / Manage Apps</div>
+    <h1>Manage External Applications <span class="muted" style="font-size:15px;font-weight:400">· {{ site.name if site else 'No Site Selected' }}</span></h1>
+  </div>
+  <div class="row">
+    <a class="btn btn-sm" href="{{ url_for('other_apps.access') }}">Employee Access</a>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('other_apps.index') }}">View Launch Deck</a>
+  </div>
+</div>
+
+<nav class="tabs">
+  <a href="{{ url_for('other_apps.index') }}">Launch Deck</a>
+  <a href="{{ url_for('other_apps.access') }}">Employee Access</a>
+  <a href="{{ url_for('other_apps.manage') }}" class="on">Manage Apps ({{ items|length }})</a>
+</nav>
+
+{% include "other_apps/_manage_body.html" %}
+{% endblock %}

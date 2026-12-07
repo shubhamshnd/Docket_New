@@ -30,10 +30,15 @@ def can(emp, app_code, perm, site_id=None):
 
 
 def visible_apps(emp):
-    """Apps to show on the home grid: any permission, and live (or user is its admin)."""
+    """Apps to show on the home grid: any permission (or app-specific visibility), and live."""
+    sid = getattr(g, "site_id", None)
     out = []
     for app in APPS.values():
         perms = permissions_of(emp, app.code)
+        if app.is_visible is not None:
+            if app.is_visible(emp, sid) and (get_setting(app.code, "enabled") or "admin" in perms):
+                out.append(app)
+            continue
         if perms and (get_setting(app.code, "enabled") or "admin" in perms):
             out.append(app)
     return out

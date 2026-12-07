@@ -140,12 +140,41 @@ def employee_edit(emp_id=None):
         emp.is_superadmin = bool(f.get("is_superadmin")) if emp.employee_id != g.user.employee_id else emp.is_superadmin
         if f.get("password"):
             emp.set_password(f["password"])
+
+        target_ext_site_id = emp.site_id or g.get("site_id")
+        if "other_apps" in APPS and target_ext_site_id and f.get("has_other_apps_section") == "1":
+            from modules.other_apps.views import _sync_employee_app_grants
+            picked_ids = {int(x) for x in f.getlist("other_app_ids") if str(x).isdigit()}
+            _sync_employee_app_grants(emp.employee_id, target_ext_site_id, picked_ids)
+
         db.session.commit()
         flash("Saved.", "success")
         return redirect(url_for("admin.employee_edit", emp_id=emp.employee_id))
     from core.models import Site
-    return render_template("admin/employee_edit.html", emp=emp,
-                           departments=all_departments(), sites=Site.query.filter_by(is_active=True).order_by(Site.name).all())
+    ext_apps, ext_direct_ids, ext_inherited_ids = [], set(), set()
+    ext_site_id = (emp.site_id if emp else None) or g.get("site_id")
+    if "other_apps" in APPS and ext_site_id:
+        from modules.other_apps.models import ExternalApp, ExternalAppGrant, ensure_other_apps_ready
+        ensure_other_apps_ready()
+        ext_apps = (ExternalApp.query
+                    .filter_by(site_id=ext_site_id, is_active=True)
+                    .order_by(ExternalApp.sort_order, ExternalApp.name)
+                    .all())
+        if emp and ext_apps:
+            grants = ExternalAppGrant.query.filter(
+                ExternalAppGrant.external_app_id.in_([a.id for a in ext_apps])
+            ).all()
+            for gr in grants:
+                if gr.subject_type == "employee" and gr.subject_value == emp.employee_id:
+                    ext_direct_ids.add(gr.external_app_id)
+                elif gr.matches(emp):
+                    ext_inherited_ids.add(gr.external_app_id)
+    return render_template(
+        "admin/employee_edit.html", emp=emp,
+        departments=all_departments(), sites=Site.query.filter_by(is_active=True).order_by(Site.name).all(),
+        ext_apps=ext_apps, ext_direct_ids=ext_direct_ids, ext_inherited_ids=ext_inherited_ids,
+        ext_site=db.session.get(Site, ext_site_id) if ext_site_id else None,
+    )
 
 
 def _creates_cycle(emp, manager):
@@ -308,15 +337,40 @@ def apps():
 @bp.route("/apps/<code>", methods=["GET", "POST"])
 def app_config(code):
     app = _app_admin(code)
-    tab = request.args.get("tab", "access")
+    default_tab = "apps" if code == "other_apps" else "access"
+    tab = request.args.get("tab", default_tab)
+    curr_site_id = g.get("site_id")
+
+    if code == "other_apps":
+        from modules.other_apps.models import ensure_other_apps_ready
+        ensure_other_apps_ready()
+
     if request.method == "POST":
+        if code == "other_apps" and tab == "apps":
+            from modules.other_apps.views import _handle_manage_post
+            _handle_manage_post(curr_site_id)
+            return redirect(url_for("admin.app_config", code=code, tab=tab))
+        if code == "other_apps" and tab == "emp_access":
+            from modules.other_apps.views import _handle_access_post
+            _, target_emp_id = _handle_access_post(curr_site_id)
+            return redirect(url_for("admin.app_config", code=code, tab=tab, employee_id=target_emp_id or None))
         handler = {"access": _save_grant, "approvals": _save_chart, "settings": _save_settings}.get(tab)
         if handler and handler(app) is not False:
             db.session.commit()
             flash("Configuration saved.", "success")
         return redirect(url_for("admin.app_config", code=code, tab=tab))
 
-    curr_site_id = g.get("site_id")
+    ext_ctx = {}
+    ext_items = []
+    if code == "other_apps":
+        from modules.other_apps.models import ExternalApp
+        from modules.other_apps.views import _access_context
+        ext_items = (ExternalApp.query
+                     .filter_by(site_id=curr_site_id)
+                     .order_by(ExternalApp.sort_order, ExternalApp.name)
+                     .all()) if curr_site_id else []
+        emp_id = (request.values.get("employee_id") or "").strip()
+        ext_ctx = _access_context(curr_site_id, emp_id)
     grants_q = AppGrant.query.filter_by(app_code=code)
     if curr_site_id:
         grants_q = grants_q.filter((AppGrant.site_id == curr_site_id) | (AppGrant.site_id.is_(None)))
@@ -355,6 +409,8 @@ def app_config(code):
         roots=[n for n in nodes if n.parent_id is None], nodes=nodes, preview_emp=preview_emp, preview=preview,
         people=people, guest_houses=guest_houses, hotels=hotels,
         sites=Site.query.filter_by(is_active=True).order_by(Site.name).all(),
+        items=ext_items, site=db.session.get(Site, curr_site_id) if curr_site_id else None,
+        **ext_ctx,
     )
 
 

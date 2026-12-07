@@ -43,6 +43,8 @@ class AppDef:
     badge: Optional[Callable] = None
     # employee -> records they raised (approval_title, status, status_label, approval_endpoint/args, updated_at)
     user_requests: Optional[Callable] = None
+    # (emp, site_id) -> bool ; optional hook to restrict visibility per site/user
+    is_visible: Optional[Callable] = None
 
     @property
     def all_permissions(self):

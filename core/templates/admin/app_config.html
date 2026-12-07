@@ -68,13 +68,42 @@
 {% block content %}
 {% set heading, active = app.name ~ " - configuration", "apps" %}{% include "admin/_nav.html" %}
 <nav class="tabs">
-  <a href="?tab=access" class="{{ 'on' if tab == 'access' }}">Access</a>
-  <a href="?tab=approvals" class="{{ 'on' if tab == 'approvals' }}">Approval org chart</a>
+  {% if app.code == 'other_apps' %}
+    <a href="?tab=apps" class="{{ 'on' if tab == 'apps' }}">Applications ({{ items|length }})</a>
+    <a href="?tab=emp_access" class="{{ 'on' if tab == 'emp_access' }}">Employee App Access</a>
+  {% endif %}
+  <a href="?tab=access" class="{{ 'on' if tab == 'access' }}">{{ 'Module Permissions' if app.code == 'other_apps' else 'Access' }}</a>
+  {% if app.approval_record %}<a href="?tab=approvals" class="{{ 'on' if tab == 'approvals' }}">Approval org chart</a>{% endif %}
   <a href="?tab=settings" class="{{ 'on' if tab == 'settings' }}">Settings</a>
   <span class="spacer"></span><a href="{{ url_for(app.home_endpoint) }}">Open app →</a>
 </nav>
 
-{% if tab == 'access' %}
+{% if tab == 'apps' and app.code == 'other_apps' %}
+  <div style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+    <div style="font-size:15px;color:var(--text);font-weight:600">
+      Applications configured for Site: <span class="badge b-arranged" style="font-size:13px;padding:3px 8px">{{ g.site.name if g.site else 'No site selected' }}</span>
+    </div>
+    <div class="small muted">Switch active site from the top bar to configure another site.</div>
+  </div>
+  {% include "other_apps/_manage_body.html" %}
+
+{% elif tab == 'emp_access' and app.code == 'other_apps' %}
+  {% set hidden_tab = 'emp_access' %}
+  {% include "other_apps/_access_body.html" %}
+
+{% elif tab == 'access' %}
+{% if app.code == 'other_apps' %}
+<div class="card row" style="justify-content:space-between;margin-bottom:16px;border-left:4px solid var(--blue)">
+  <div>
+    <b>Per-Application User Ticks &amp; Site URLs</b>
+    <div class="small muted">Tick individual applications per employee or add/edit URLs for {{ g.site.name if g.site else 'the active site' }}.</div>
+  </div>
+  <div class="row" style="gap:8px">
+    <a class="btn btn-sm btn-primary" href="?tab=emp_access">Employee App Access</a>
+    <a class="btn btn-sm" href="?tab=apps">Applications ({{ items|length }})</a>
+  </div>
+</div>
+{% endif %}
 <div style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
   <div style="font-size:15px;color:var(--text);font-weight:600">
     Access &amp; Notifications for Site: <span class="badge b-arranged" style="font-size:13px;padding:3px 8px">{{ g.site.name if g.site else 'All sites / Global' }}</span>

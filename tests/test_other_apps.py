@@ -1,0 +1,194 @@
+"""Tests for the Configuration-driven, site-scoped Other Applications launch deck module."""
+import pytest
+
+from app import create_app
+from core.db import db
+from core.demo import seed
+from core.models import Employee, Site
+from modules.other_apps.models import ExternalApp
+
+
+@pytest.fixture()
+def app(tmp_path):
+    app = create_app({
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'other_apps.db'}",
+        "CSRF_ENABLED": False,
+        "TESTING": True,
+        "SERVER_NAME": "localhost",
+    })
+    with app.app_context():
+        db.create_all()
+        seed()
+        yield app
+
+
+def as_user(client, emp_id, site_id=None):
+    with client.session_transaction() as s:
+        s.clear()
+        s["emp_id"] = emp_id
+        if site_id is not None:
+            s["active_site_id"] = site_id
+    return client
+
+
+def _add_app_via_config(client, site_id, code, name, url="", color="#e8709f", sort_order="1"):
+    return as_user(client, "admin", site_id).post("/admin/apps/other_apps?tab=apps", data={
+        "action": "create",
+        "code": code,
+        "name": name,
+        "url": url,
+        "color": color,
+        "sort_order": sort_order,
+    })
+
+
+def test_site_scoped_configuration_and_isolation(app):
+    """Apps configured via Admin Configuration are strictly scoped to the selected site."""
+    site_jgd = Site.query.filter_by(code="5110").one()
+    site_dhr = Site.query.filter_by(code="5130").one()
+
+    c = app.test_client()
+
+    # Initially no site has configured apps -> Other Applications is hidden on Home for both sites
+    assert "Other Applications" not in as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
+    assert "Other Applications" not in as_user(c, "admin", site_dhr.id).get("/").get_data(as_text=True)
+
+    # Admin adds apps for JSW Dharamtar directly via Configuration (?tab=apps)
+    assert _add_app_via_config(c, site_dhr.id, "PB", "Port Bird", "https://dpplportbird.jsw.in/login", "#e8709f", "1").status_code == 302
+    assert _add_app_via_config(c, site_dhr.id, "DL", "DIGITAL LOGBOOK", "http://172.21.25.29:8003  /", "#d9636c", "2").status_code == 302
+    assert _add_app_via_config(c, site_dhr.id, "SM", "Scrap Management", "172.21.25.30:5001/login", "#5b8def", "3").status_code == 302
+
+    # Hidden on Jaigarh Port, visible on JSW Dharamtar
+    assert "Other Applications" not in as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
+    assert "Other Applications" in as_user(c, "admin", site_dhr.id).get("/").get_data(as_text=True)
+
+    pb = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Port Bird").one()
+    dl = ExternalApp.query.filter_by(site_id=site_dhr.id, name="DIGITAL LOGBOOK").one()
+    sm = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Scrap Management").one()
+    assert pb.launch_url == "https://dpplportbird.jsw.in/login"
+    assert dl.launch_url == "http://172.21.25.29:8003/"
+    assert sm.launch_url == "http://172.21.25.30:5001/login"
+
+    deck_html = as_user(c, "admin", site_dhr.id).get("/apps/other_apps/").get_data(as_text=True)
+    assert "Port Bird" in deck_html
+    assert "DIGITAL LOGBOOK" in deck_html
+    assert "Scrap Management" in deck_html
+
+
+def test_per_user_access_ticking_via_config_and_employee_edit(app):
+    """Ticking Port Bird for an employee displays Other Applications on Home with only Port Bird inside."""
+    site_dhr = Site.query.filter_by(code="5130").one()
+
+    pranay = Employee(
+        employee_id="4070156",
+        name="PRANAY SATAM",
+        department="INFORMATION TECHNOLOGY",
+        email="pms.dppl@jsw.in",
+        site_id=site_dhr.id,
+        status="Active",
+        source="manual",
+    )
+    db.session.add(pranay)
+    db.session.commit()
+
+    c = app.test_client()
+    _add_app_via_config(c, site_dhr.id, "PB", "Port Bird", "https://dpplportbird.jsw.in/login", "#e8709f", "1")
+    _add_app_via_config(c, site_dhr.id, "GP", "Gate Pass", "http://172.21.25.29:8002/admin/login/?next=/admin/", "#d9636c", "2")
+    _add_app_via_config(c, site_dhr.id, "CM", "Canteen Management", "http://172.21.25.30", "#d9636c", "3")
+
+    port_bird = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Port Bird").one()
+    gate_pass = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Gate Pass").one()
+
+    # Before any tick: Pranay sees Guest Requisition Form, not Other Applications
+    pranay_home_before = as_user(c, "4070156").get("/").get_data(as_text=True)
+    assert "Guest Requisition Form" in pranay_home_before
+    assert "Other Applications" not in pranay_home_before
+    assert as_user(c, "4070156").get("/apps/other_apps/").status_code == 403
+
+    # Admin ticks ONLY Port Bird via Configuration (?tab=emp_access)
+    res_save = as_user(c, "admin", site_dhr.id).post("/admin/apps/other_apps?tab=emp_access", data={
+        "action": "save_emp",
+        "employee_id": "4070156",
+        "app_ids": [str(port_bird.id)],
+    })
+    assert res_save.status_code == 302
+
+    # Pranay now sees Other Applications on Home and ONLY Port Bird inside Launch Deck
+    assert "Other Applications" in as_user(c, "4070156").get("/").get_data(as_text=True)
+    deck_html = as_user(c, "4070156").get("/apps/other_apps/").get_data(as_text=True)
+    assert "Port Bird" in deck_html
+    assert "https://dpplportbird.jsw.in/login" in deck_html
+    assert "Gate Pass" not in deck_html
+    assert "Canteen Management" not in deck_html
+
+    # Admin adds Gate Pass via Employee Edit page -> Pranay sees Port Bird & Gate Pass only
+    res_emp = as_user(c, "admin", site_dhr.id).post("/admin/employees/4070156", data={
+        "name": "PRANAY SATAM",
+        "department": "INFORMATION TECHNOLOGY",
+        "email": "pms.dppl@jsw.in",
+        "site_id": str(site_dhr.id),
+        "status": "Active",
+        "has_other_apps_section": "1",
+        "other_app_ids": [str(port_bird.id), str(gate_pass.id)],
+    })
+    assert res_emp.status_code == 302
+    deck_html_2 = as_user(c, "4070156").get("/apps/other_apps/").get_data(as_text=True)
+    assert "Port Bird" in deck_html_2
+    assert "Gate Pass" in deck_html_2
+    assert "Canteen Management" not in deck_html_2
+
+    # Unticking all apps removes Other Applications again
+    as_user(c, "admin", site_dhr.id).post("/admin/employees/4070156", data={
+        "name": "PRANAY SATAM",
+        "department": "INFORMATION TECHNOLOGY",
+        "email": "pms.dppl@jsw.in",
+        "site_id": str(site_dhr.id),
+        "status": "Active",
+        "has_other_apps_section": "1",
+    })
+    assert "Other Applications" not in as_user(c, "4070156").get("/").get_data(as_text=True)
+
+
+def test_config_update_url_sanitization_and_department_grant(app):
+    """Admin can update URLs, reject unsafe schemes, and grant access by department."""
+    site_dhr = Site.query.filter_by(code="5130").one()
+    emp = Employee(
+        employee_id="4070999", name="Safety User", department="SAFETY",
+        site_id=site_dhr.id, status="Active", source="manual",
+    )
+    db.session.add(emp)
+    db.session.commit()
+
+    c = app.test_client()
+    _add_app_via_config(c, site_dhr.id, "DA", "DPPL Aarogyam", "", "#d9636c", "1")
+    _add_app_via_config(c, site_dhr.id, "PB", "Port Bird", "https://dpplportbird.jsw.in/login", "#e8709f", "2")
+    aarogyam = ExternalApp.query.filter_by(site_id=site_dhr.id, name="DPPL Aarogyam").one()
+
+    res_upd = as_user(c, "admin", site_dhr.id).post("/admin/apps/other_apps?tab=apps", data={
+        "action": "update",
+        "app_id": str(aarogyam.id),
+        "code": "DA",
+        "name": "DPPL Aarogyam",
+        "url": "172.21.25.30/aarogyam",
+        "color": "#22c55e",
+        "sort_order": "1",
+        "is_active": "1",
+    })
+    assert res_upd.status_code == 302
+    db.session.refresh(aarogyam)
+    assert aarogyam.launch_url == "http://172.21.25.30/aarogyam"
+
+    _add_app_via_config(c, site_dhr.id, "XX", "Unsafe App", "javascript:alert(1)")
+    unsafe = ExternalApp.query.filter_by(site_id=site_dhr.id, name="Unsafe App").one()
+    assert unsafe.launch_url == ""
+
+    as_user(c, "admin", site_dhr.id).post("/apps/other_apps/access", data={
+        "action": "add_group_grant",
+        "subject_type": "department",
+        "department": "SAFETY",
+        "app_ids": [str(aarogyam.id)],
+    })
+    emp_deck = as_user(c, "4070999").get("/apps/other_apps/").get_data(as_text=True)
+    assert "DPPL Aarogyam" in emp_deck
+    assert "http://172.21.25.30/aarogyam" in emp_deck
+    assert "Port Bird" not in emp_deck

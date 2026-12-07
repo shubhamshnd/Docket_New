@@ -1,0 +1,64 @@
+<section class="card" style="margin-bottom:16px">
+  <h2>Add Application for {{ site.name if site else 'Site' }}</h2>
+  <form method="post" class="row" style="align-items:flex-end;gap:10px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="create">
+    <div style="width:80px"><label>Badge</label><input type="text" name="code" maxlength="10" placeholder="PB"></div>
+    <div style="flex:1;min-width:200px"><label class="req">Application Name</label><input type="text" name="name" required placeholder="e.g. Port Bird"></div>
+    <div style="flex:1;min-width:220px"><label>URL</label><input type="text" name="url" placeholder="https://..."></div>
+    <div style="width:76px"><label>Color</label><input type="color" name="color" value="#38bdf8" style="padding:2px;height:36px"></div>
+    <div style="width:70px"><label>Order</label><input type="number" name="sort_order" value="{{ items|length + 1 }}"></div>
+    <button class="btn btn-primary">+ Add App</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Configured Applications ({{ items|length }})</h2>
+  <div class="tbl-wrap" style="margin-top:10px">
+    <table class="tbl compact">
+      <thead>
+        <tr>
+          <th style="width:65px">Order</th>
+          <th style="width:75px">Code</th>
+          <th>Application Name</th>
+          <th>URL</th>
+          <th style="width:70px">Color</th>
+          <th style="width:85px">Status</th>
+          <th style="width:140px">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>
+            <form id="app-edit-{{ item.id }}" method="post">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="action" value="update">
+              <input type="hidden" name="app_id" value="{{ item.id }}">
+            </form>
+            <input form="app-edit-{{ item.id }}" type="number" name="sort_order" value="{{ item.sort_order }}" style="min-width:52px;width:58px">
+          </td>
+          <td><input form="app-edit-{{ item.id }}" type="text" name="code" value="{{ item.code }}" maxlength="10" style="min-width:56px;width:62px"></td>
+          <td><input form="app-edit-{{ item.id }}" type="text" name="name" value="{{ item.name }}" required></td>
+          <td><input form="app-edit-{{ item.id }}" type="text" name="url" value="{{ item.url }}" placeholder="http://..."></td>
+          <td><input form="app-edit-{{ item.id }}" type="color" name="color" value="{{ item.color }}" style="min-width:44px;width:48px;padding:2px"></td>
+          <td>
+            <label style="margin:0;font-weight:400"><input form="app-edit-{{ item.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if item.is_active }} style="width:auto;height:auto"> Active</label>
+          </td>
+          <td class="row" style="gap:6px;flex-wrap:nowrap">
+            <button form="app-edit-{{ item.id }}" class="btn btn-sm btn-primary">Save</button>
+            <form method="post" onsubmit="return confirm('Delete {{ item.name }}?');" style="margin:0">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="action" value="delete">
+              <input type="hidden" name="app_id" value="{{ item.id }}">
+              <button class="btn btn-sm btn-bad">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty">No applications configured for {{ site.name if site else 'this site' }}. Add them above.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

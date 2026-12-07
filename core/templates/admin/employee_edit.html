@@ -33,6 +33,29 @@
     <div class="field"><label><input type="checkbox" name="is_superadmin" value="1" {{ 'checked' if emp and emp.is_superadmin }} {{ 'disabled' if emp and emp.employee_id == current_user.employee_id }}> Super admin (full access to everything)</label></div>
     <div class="field"><label>Local password (optional)</label><input type="password" name="password" autocomplete="new-password"><div class="help">Lets this account sign in with a password instead of OTP.</div></div>
   </div>
+  {% if ext_apps %}
+  <hr>
+  <input type="hidden" name="has_other_apps_section" value="1">
+  <div class="row" style="justify-content:space-between;margin-bottom:8px">
+    <div>
+      <h3 style="margin:0">Other Applications Access <span class="muted small font-normal">{{ '· ' ~ ext_site.name if ext_site }}</span></h3>
+      <div class="small muted">Tick the external applications visible on this user's Other Applications launch deck.</div>
+    </div>
+    <div class="row" style="gap:6px">
+      <button type="button" class="btn btn-sm" onclick="document.querySelectorAll('input[name=other_app_ids]').forEach(c=>c.checked=true)">Tick All</button>
+      <button type="button" class="btn btn-sm" onclick="document.querySelectorAll('input[name=other_app_ids]').forEach(c=>c.checked=false)">Clear All</button>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px 12px;max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:14px">
+    {% for a in ext_apps %}
+    <label style="margin:0;font-weight:400;display:flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" name="other_app_ids" value="{{ a.id }}" {{ 'checked' if a.id in ext_direct_ids }} style="width:auto;height:auto">
+      <span><b>{{ a.code }}</b> · {{ a.name }}</span>
+      {% if a.id in ext_inherited_ids %}<span class="badge b-approved" style="font-size:10px">Dept/All</span>{% endif %}
+    </label>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div class="row"><button class="btn btn-primary">Save</button><a class="btn" href="{{ url_for('admin.employees') }}">Back</a></div>
 </form>
 {% endblock %}
