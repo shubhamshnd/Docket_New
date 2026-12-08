@@ -41,6 +41,74 @@
     $$("[data-drag-emp]").forEach(c => c.hidden = q && !c.textContent.toLowerCase().includes(q));
   });
 
+  // Org chart: click-to-view covered employees modal per HOD level
+  const orgEmpModal = $("#orgEmpModal");
+  if (orgEmpModal) {
+    const modalTitle = $("#orgEmpModalTitle");
+    const modalMeta = $("#orgEmpModalMeta");
+    const modalSearch = $("#orgEmpSearch");
+    const modalBody = $("#orgEmpTableBody");
+    const modalEmpty = $("#orgEmpEmpty");
+    const modalTabs = $("#orgEmpSourceTabs");
+    let modalEmps = [], activeSrc = "all";
+
+    const renderModalRows = () => {
+      const q = (modalSearch?.value || "").trim().toLowerCase();
+      const rows = modalEmps.filter(e => {
+        if (activeSrc !== "all" && (e.source || "").toLowerCase() !== activeSrc) return false;
+        if (!q) return true;
+        return (`${e.id} ${e.name} ${e.designation} ${e.department}`).toLowerCase().includes(q);
+      });
+      modalBody.innerHTML = rows.map(e => {
+        const srcLabel = e.source === "associates" ? "Associates" : (e.source === "staff" ? "Staff" : (e.source || "Manual"));
+        return `<tr><td class="mono">${esc(e.id)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.designation || "-")}</td><td>${esc(e.department || "-")}</td><td><span class="badge">${esc(srcLabel)}</span></td></tr>`;
+      }).join("");
+      if (modalEmpty) modalEmpty.hidden = rows.length > 0;
+    };
+
+    $$("[data-view-node-emps]").forEach(btn => btn.addEventListener("click", async () => {
+      modalTitle.textContent = "Loading…";
+      modalMeta.textContent = "";
+      modalBody.innerHTML = "";
+      if (modalEmpty) modalEmpty.hidden = true;
+      if (modalSearch) modalSearch.value = "";
+      activeSrc = "all";
+      $$("button[data-src]", modalTabs).forEach(b => b.classList.toggle("on", b.dataset.src === "all"));
+      orgEmpModal.showModal();
+      const res = await fetch(btn.dataset.viewNodeEmps);
+      if (!res.ok) {
+        modalTitle.textContent = "Could not load employees";
+        return;
+      }
+      const data = await res.json();
+      modalEmps = data.employees || [];
+      modalTitle.textContent = `${data.label} — ${data.counts?.total ?? modalEmps.length} employees`;
+      const parts = [];
+      if (data.departments?.length) parts.push("Dept: " + data.departments.join(", "));
+      if (data.counts?.staff) parts.push(`${data.counts.staff} Staff`);
+      if (data.counts?.associates) parts.push(`${data.counts.associates} Associates`);
+      modalMeta.textContent = parts.join(" · ");
+      $$("button[data-src]", modalTabs).forEach(b => {
+        const s = b.dataset.src;
+        if (s === "all") b.textContent = `All (${data.counts?.total ?? modalEmps.length})`;
+        else if (s === "staff") b.textContent = `Staff (${data.counts?.staff ?? 0})`;
+        else if (s === "associates") b.textContent = `Associates (${data.counts?.associates ?? 0})`;
+      });
+      renderModalRows();
+    }));
+
+    modalSearch && modalSearch.addEventListener("input", renderModalRows);
+    modalTabs && modalTabs.addEventListener("click", e => {
+      const btn = e.target.closest("button[data-src]");
+      if (!btn) return;
+      activeSrc = btn.dataset.src;
+      $$("button[data-src]", modalTabs).forEach(b => b.classList.toggle("on", b === btn));
+      renderModalRows();
+    });
+    $("#orgEmpModalClose")?.addEventListener("click", () => orgEmpModal.close());
+    orgEmpModal.addEventListener("click", e => { if (e.target === orgEmpModal) orgEmpModal.close(); });
+  }
+
   // Org chart: scroll (left/right + synced top bar), drag-to-pan, and +/- zoom controls.
   const orgScroll = $("#orgScroll"), orgStage = $("#orgStage"), orgCanvas = $("#orgCanvas");
   if (orgScroll && orgStage && orgCanvas) {

@@ -183,6 +183,109 @@ def send_approval_request_email(task, record, earlier_info=""):
         send_mail([person], f"[One Nest] Approval needed: {record.approval_title}", plain_text, html_body=html_body)
 
 
+def norm_dept(value):
+    """Normalized department key for case-insensitive matching across sync feeds."""
+    return " ".join(str(value or "").strip().casefold().split())
+
+
+def is_hod_level(node):
+    """Return True when node sits under an Admin Head level or is explicitly labelled HOD."""
+    if node is None or node.parent is None:
+        return False
+    parent_lbl = (node.parent.label or "").strip().lower()
+    own_lbl = (node.label or "").strip().lower()
+    if "admin head" in parent_lbl or "hod" in own_lbl:
+        return True
+    return "admin" in parent_lbl and "hod" not in parent_lbl and node.parent.parent_id is None
+
+
+def _deepest_node(nodes):
+    return max(nodes, key=lambda n: (n.depth, -n.id))
+
+
+def _manager_match_nodes(applicant, member_to_nodes, emp_lookup=None):
+    """Walk reporting_manager_id up until a manager sitting in the org chart is found."""
+    seen = {applicant.employee_id}
+    mgr_id = getattr(applicant, "reporting_manager_id", None)
+    while mgr_id and mgr_id not in seen and len(seen) < 20:
+        seen.add(mgr_id)
+        if mgr_id in member_to_nodes:
+            return member_to_nodes[mgr_id]
+        mgr = emp_lookup.get(mgr_id) if emp_lookup is not None else db.session.get(Employee, mgr_id)
+        mgr_id = getattr(mgr, "reporting_manager_id", None) if mgr else None
+    return []
+
+
+def covered_employees_map(nodes, people):
+    """Map node.id -> active non-member employees whose requests route into that box."""
+    result = {n.id: [] for n in nodes}
+    if not nodes or not people:
+        return result
+
+    node_by_id = {n.id: n for n in nodes}
+    ancestor_members = {}
+    for n in nodes:
+        ids, cur, seen = set(), n, set()
+        while cur is not None and cur.id not in seen:
+            seen.add(cur.id)
+            ids.update(m.employee_id for m in cur.members)
+            cur = cur.parent if cur.parent_id in node_by_id else None
+        ancestor_members[n.id] = ids
+
+    dept_buckets = {}
+    member_to_nodes = {}
+    entry_all_nodes = []
+    for n in nodes:
+        for d in n.entry_list:
+            nd = norm_dept(d)
+            if nd:
+                dept_buckets.setdefault(nd, []).append(n)
+        for m in n.members:
+            member_to_nodes.setdefault(m.employee_id, []).append(n)
+        if n.entry_all:
+            entry_all_nodes.append(n)
+
+    dept_target = {nd: _deepest_node(ns) for nd, ns in dept_buckets.items()}
+    entry_all_target = _deepest_node(entry_all_nodes) if entry_all_nodes else None
+    emp_lookup = {e.employee_id: e for e in people}
+
+    for emp in people:
+        if not emp.is_active:
+            continue
+        app_dept = norm_dept(getattr(emp, "department", None))
+        target = None
+        if app_dept:
+            target = dept_target.get(app_dept) or entry_all_target
+        else:
+            mgr_nodes = _manager_match_nodes(emp, member_to_nodes, emp_lookup=emp_lookup)
+            if mgr_nodes:
+                target = _deepest_node(mgr_nodes)
+            elif entry_all_target:
+                target = entry_all_target
+        if target is None:
+            continue
+        if emp.employee_id in ancestor_members.get(target.id, ()):
+            continue
+        result[target.id].append(emp)
+    return result
+
+
+def summarize_covered_employees(covered_map):
+    """Build lightweight counts (total, staff, associates, other) per node ID."""
+    summary = {}
+    for node_id, emps in covered_map.items():
+        staff = sum(1 for e in emps if (e.source or "").lower() == "staff")
+        associates = sum(1 for e in emps if (e.source or "").lower() == "associates")
+        other = len(emps) - staff - associates
+        summary[node_id] = {
+            "total": len(emps),
+            "staff": staff,
+            "associates": associates,
+            "other": other,
+        }
+    return summary
+
+
 def route(app_code, applicant):
     """Boxes from the entry point up to the top, or raise ApprovalError. [] when the app has no chart."""
     nodes_q = ApprovalNode.query.filter_by(app_code=app_code)
@@ -194,17 +297,27 @@ def route(app_code, applicant):
         nodes = nodes_q.all()
     if not nodes:
         return []
-    deepest = lambda ns: max(ns, key=lambda n: (n.depth, -n.id))  # noqa: E731
     mine = [n for n in nodes if applicant in n.members]
     if mine:
-        start = deepest(mine).parent
+        start = _deepest_node(mine).parent
     else:
-        entries = [n for n in nodes if applicant.department and applicant.department in n.entry_list] \
-            or [n for n in nodes if n.entry_all]
+        app_dept = norm_dept(getattr(applicant, "department", None))
+        entries = [
+            n for n in nodes
+            if app_dept and app_dept in {norm_dept(d) for d in n.entry_list}
+        ]
+        if not entries and not app_dept:
+            member_to_nodes = {}
+            for n in nodes:
+                for m in n.members:
+                    member_to_nodes.setdefault(m.employee_id, []).append(n)
+            entries = _manager_match_nodes(applicant, member_to_nodes)
+        if not entries:
+            entries = [n for n in nodes if n.entry_all]
         if not entries:
             raise ApprovalError(f'No approval route for department "{applicant.department or "-"}". '
                                 "Ask the application admin to add it to the approval org chart.")
-        start = deepest(entries)
+        start = _deepest_node(entries)
     path, seen = [], set()
     while start is not None and start.id not in seen:
         seen.add(start.id)

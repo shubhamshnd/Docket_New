@@ -31,8 +31,29 @@
           <span title="{{ m.designation or '' }} · {{ m.department or '' }}">{{ m.name }}</span>
           {% if not m.is_active %}<span class="small">(inactive)</span>{% endif %}
           <button aria-label="Remove {{ m.name }}">×</button></form>
-      {% else %}<div class="org-empty">Drop people here</div>{% endfor %}
+      {% else %}<div class="org-empty">Drop {{ 'HOD' if n.id in hod_node_ids else 'people' }} here</div>{% endfor %}
     </div>
+    {% set cov = covered_summary.get(n.id, {'total': 0, 'staff': 0, 'associates': 0, 'other': 0}) %}
+    {% if cov.total > 0 or (n.id in hod_node_ids and n.entry_list) %}
+    <div class="org-cov">
+      {% if cov.total > 0 %}
+      <button type="button" class="org-emp-pill"
+              data-view-node-emps="{{ url_for('admin.approval_node_employees', code=app.code, node_id=n.id) }}">
+        <span class="org-emp-count">{{ cov.total }} employee{{ '' if cov.total == 1 else 's' }}</span>
+        {% if cov.staff and cov.associates %}
+          <span class="org-emp-sub">({{ cov.staff }} Staff · {{ cov.associates }} Assoc)</span>
+        {% elif cov.staff and not cov.associates and not cov.other %}
+          <span class="org-emp-sub">(Staff)</span>
+        {% elif cov.associates and not cov.staff and not cov.other %}
+          <span class="org-emp-sub">(Associates)</span>
+        {% endif %}
+        <span class="org-emp-cta">View</span>
+      </button>
+      {% else %}
+      <span class="org-emp-pill org-emp-pill-empty">0 active employees in dept</span>
+      {% endif %}
+    </div>
+    {% endif %}
     <form method="post" class="row org-add">{{ hidden('add_member', n) }}
       <input type="text" name="employee_id" data-emp placeholder="Add person…" aria-label="Add person to {{ n.label }}"><button class="btn btn-sm">Add</button></form>
     <details class="org-edit">
@@ -289,9 +310,8 @@
           <form method="post">{{ hidden('add') }}<button class="btn btn-sm">+ Top level</button></form>
         </div>
       </div>
-      <p class="help" style="margin-top:-6px">Approvals run <b>bottom to top</b>. A request enters at the deepest box tagged with the applicant's department
-        (or the box above the applicant, if they're in the chart) and climbs to the top. Anyone in a box can approve for it.
-        Changes apply to new submissions; requests already in approval keep their approvers.</p>
+      <p class="help" style="margin-top:-6px">Approvals run <b>bottom to top</b>. Dragging an <b>HOD</b> into a level below <b>Admin Head</b> automatically links all active employees (Staff &amp; Associates) from that HOD's department.
+        Unit Head and Admin Head levels stay fixed. Changes apply to new submissions; requests already in approval keep their approvers.</p>
       {% if roots %}<div class="org-top-scroll" id="orgTopScroll" hidden><div id="orgTopScrollInner"></div></div>{% endif %}
       <div class="org-scroll" id="orgScroll">
         {% if roots %}
@@ -327,6 +347,30 @@
     </div>
   </aside>
 </div>
+<dialog id="orgEmpModal" class="org-modal" aria-labelledby="orgEmpModalTitle">
+  <div class="org-modal-head">
+    <div>
+      <h3 id="orgEmpModalTitle" style="margin:0">Employees</h3>
+      <div id="orgEmpModalMeta" class="small muted" style="margin-top:2px"></div>
+    </div>
+    <button type="button" class="btn btn-sm" id="orgEmpModalClose" aria-label="Close">✕</button>
+  </div>
+  <div class="org-modal-tools">
+    <input type="search" id="orgEmpSearch" placeholder="Search by name, ID, designation…" aria-label="Search covered employees">
+    <div class="org-modal-tabs" id="orgEmpSourceTabs">
+      <button type="button" class="btn btn-sm on" data-src="all">All</button>
+      <button type="button" class="btn btn-sm" data-src="staff">Staff</button>
+      <button type="button" class="btn btn-sm" data-src="associates">Associates</button>
+    </div>
+  </div>
+  <div class="org-modal-body">
+    <table class="org-emp-table">
+      <thead><tr><th>ID</th><th>Name</th><th>Designation</th><th>Department</th><th>Type</th></tr></thead>
+      <tbody id="orgEmpTableBody"></tbody>
+    </table>
+    <div id="orgEmpEmpty" class="muted small" style="padding:18px;text-align:center" hidden>No matching employees.</div>
+  </div>
+</dialog>
 
 {% else %}
 <form method="post" class="card" style="max-width:760px">

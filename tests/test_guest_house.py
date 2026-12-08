@@ -1502,6 +1502,83 @@ def test_arrange_round_trip_and_no_stay_dropdown(app):
     assert f'<select name="g{req2.guests[0].id}_stay_type"' in arr_html2
 
 
+def test_hod_drag_drop_auto_links_employees_and_preserves_other_sites(app):
+    from core.models import Site
+
+    with app.app_context():
+        jgd = Site.query.filter_by(code="5110").one()
+        dhr = Site.query.filter_by(code="5130").one()
+        jgd_id, dhr_id = jgd.id, dhr.id
+        jgd_snapshot = [(n.id, n.label, n.entry_departments) for n in ApprovalNode.query.filter_by(site_id=jgd_id).order_by(ApprovalNode.id)]
+
+        uh = Employee(employee_id="DHR_UH", name="Sameer", department="Management", designation="Unit Head", site_id=dhr_id, source="staff", status="Active")
+        ah = Employee(employee_id="DHR_AH", name="Parimita", department="HR & ADMIN", designation="Admin Head", site_id=dhr_id, source="staff", status="Active")
+        hod = Employee(employee_id="4070032", name="SWAPNIL RANDIVE", department="OPERATIONS", designation="Assistant General Manager", site_id=dhr_id, source="staff", status="Active")
+        op_staff = Employee(employee_id="DHR_OP1", name="Op Staff", department="OPERATIONS", designation="Officer", site_id=dhr_id, source="staff", status="Active")
+        op_assoc = Employee(employee_id="CIPD0001", name="Op Assoc", department="Operations", designation="Helper", site_id=dhr_id, source="associates", status="Inactive")
+        db.session.add_all([uh, ah, hod, op_staff, op_assoc])
+        db.session.commit()
+
+    admin = as_user(app.test_client(), "admin")
+    assert admin.post(f"/switch-site/{dhr_id}").status_code == 302
+    url = "/admin/apps/guest_house?tab=approvals"
+
+    # Build Unit Head -> Admin Head -> HOD level (below Admin Head)
+    admin.post(url, data={"action": "add", "label": "Unit Head approval"})
+    uh_node = ApprovalNode.query.filter_by(site_id=dhr_id, label="Unit Head approval").one()
+    uh_node_id = uh_node.id
+    admin.post(url, data={"action": "add_member", "node_id": uh_node_id, "employee_id": "DHR_UH"})
+
+    admin.post(url, data={"action": "add", "parent_id": uh_node_id, "label": "Admin Head approval"})
+    ah_node = ApprovalNode.query.filter_by(site_id=dhr_id, label="Admin Head approval").one()
+    ah_node_id = ah_node.id
+    admin.post(url, data={"action": "add_member", "node_id": ah_node_id, "employee_id": "DHR_AH"})
+
+    # Unit Head and Admin Head must NOT auto-attach departments
+    db.session.expire_all()
+    assert db.session.get(ApprovalNode, uh_node_id).entry_list == []
+    assert db.session.get(ApprovalNode, ah_node_id).entry_list == []
+
+    # Add HOD level below Admin Head and drop Swapnil Randive onto it
+    admin.post(url, data={"action": "add", "parent_id": ah_node_id})
+    hod_node_id = ApprovalNode.query.filter_by(site_id=dhr_id, parent_id=ah_node_id).one().id
+    admin.post(url, data={"action": "add_member", "node_id": hod_node_id, "employee_id": "4070032"})
+
+    db.session.expire_all()
+    hod_node = db.session.get(ApprovalNode, hod_node_id)
+    assert hod_node.label == "HOD - OPERATIONS"
+    assert hod_node.entry_list == ["OPERATIONS"]
+
+    # Initially only Staff employee is Active -> only Staff appears & routes under HOD
+    resp = admin.get(f"/admin/apps/guest_house/approvals/{hod_node_id}/employees")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["counts"] == {"total": 1, "staff": 1, "associates": 0, "other": 0}
+    assert [e["id"] for e in data["employees"]] == ["DHR_OP1"]
+
+    # Activate Associate -> both Staff and Associates appear & auto-route under HOD (even mixed case)
+    with app.app_context():
+        db.session.get(Employee, "CIPD0001").status = "Active"
+        db.session.commit()
+
+    resp2 = admin.get(f"/admin/apps/guest_house/approvals/{hod_node_id}/employees")
+    data2 = resp2.get_json()
+    assert data2["counts"] == {"total": 2, "staff": 1, "associates": 1, "other": 0}
+    assert {e["id"] for e in data2["employees"]} == {"DHR_OP1", "CIPD0001"}
+
+    with app.app_context():
+        assoc = db.session.get(Employee, "CIPD0001")
+        steps = [r["label"] for r in approvals.plan("guest_house", assoc, {})]
+        assert steps == ["HOD - OPERATIONS", "Admin Head approval", "Unit Head approval"]
+        # Jaigarh org chart remains completely untouched
+        jgd_after = [(n.id, n.label, n.entry_departments) for n in ApprovalNode.query.filter_by(site_id=jgd_id).order_by(ApprovalNode.id)]
+        assert jgd_after == jgd_snapshot
+
+    page = admin.get(url).get_data(as_text=True)
+    assert "2 employees" in page
+    assert "1 Staff" in page and "1 Assoc" in page
+
+
 
 
 

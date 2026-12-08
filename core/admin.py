@@ -1,5 +1,5 @@
 """Platform administration: people & hierarchy (super admin), app configuration (super admin or app admin)."""
-from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
 from sqlalchemy import or_
 
 from core import approvals, sync
@@ -405,17 +405,59 @@ def app_config(code):
     if curr_site_id:
         people_q = people_q.filter(Employee.site_id == curr_site_id)
     people = people_q.order_by(Employee.name).all()
+    covered_summary = approvals.summarize_covered_employees(approvals.covered_employees_map(nodes, people))
+    hod_node_ids = {n.id for n in nodes if approvals.is_hod_level(n)}
 
     return render_template(
         "admin/app_config.html", app=app, tab=tab, grants=grants, names=names, subject_types=SUBJECT_TYPES,
         departments=all_departments(site_id=g.get("site_id")),
         settings={k: get_setting(code, k, site_id=curr_site_id) for k in app.all_settings},
         roots=[n for n in nodes if n.parent_id is None], nodes=nodes, preview_emp=preview_emp, preview=preview,
-        people=people, guest_houses=guest_houses, hotels=hotels,
+        people=people, covered_summary=covered_summary, hod_node_ids=hod_node_ids,
+        guest_houses=guest_houses, hotels=hotels,
         sites=Site.query.filter_by(is_active=True).order_by(Site.name).all(),
         items=ext_items, site=db.session.get(Site, curr_site_id) if curr_site_id else None,
         **ext_ctx,
     )
+
+
+@bp.get("/apps/<code>/approvals/<int:node_id>/employees")
+def approval_node_employees(code, node_id):
+    app = _app_admin(code)
+    node = _node(app, node_id)
+    curr_site_id = g.get("site_id")
+    if curr_site_id and node.site_id and node.site_id != curr_site_id:
+        abort(404)
+    target_site_id = node.site_id or curr_site_id
+    nodes_q = ApprovalNode.query.filter_by(app_code=code)
+    if target_site_id:
+        nodes_q = nodes_q.filter_by(site_id=target_site_id)
+    nodes = nodes_q.order_by(ApprovalNode.position, ApprovalNode.id).all()
+    people_q = Employee.query.filter_by(status="Active")
+    if target_site_id:
+        people_q = people_q.filter(Employee.site_id == target_site_id)
+    people = people_q.order_by(Employee.name).all()
+    covered = approvals.covered_employees_map(nodes, people)
+    emps = covered.get(node.id, [])
+    counts = approvals.summarize_covered_employees({node.id: emps}).get(
+        node.id, {"total": 0, "staff": 0, "associates": 0, "other": 0}
+    )
+    return jsonify({
+        "node_id": node.id,
+        "label": node.label,
+        "departments": node.entry_list,
+        "counts": counts,
+        "employees": [
+            {
+                "id": e.employee_id,
+                "name": e.name,
+                "designation": e.designation or "",
+                "department": e.department or "",
+                "source": e.source or "manual",
+            }
+            for e in emps
+        ],
+    })
 
 
 def _save_grant(app):
@@ -537,6 +579,16 @@ def _save_chart(app):
             return False
         if emp not in node.members:
             node.members.append(emp)
+        if approvals.is_hod_level(node):
+            dept = (emp.department or "").strip()
+            if dept:
+                existing_norm = {approvals.norm_dept(d) for d in node.entry_list}
+                if approvals.norm_dept(dept) not in existing_norm:
+                    current = list(node.entry_list)
+                    current.append(dept)
+                    node.entry_departments = "\n".join(current)
+                if (node.label or "").strip().lower() in ("new level", "hod level", ""):
+                    node.label = f"HOD - {dept}"
     elif action == "remove_member":
         node.members = [m for m in node.members if m.employee_id != f.get("employee_id")]
     else:
