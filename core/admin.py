@@ -226,7 +226,12 @@ def _get_odbc():
     if not odbc or ("SERVER=" not in odbc.upper() and "DSN=" not in odbc.upper()):
         from dotenv import dotenv_values
         from pathlib import Path
-        env = dotenv_values(Path(current_app.root_path).parent / ".env")
+        root = Path(current_app.root_path)
+        env = {}
+        for candidate in (root / ".env", root.parent / ".env"):
+            if candidate.is_file():
+                env = dotenv_values(candidate)
+                break
         odbc = (env.get("SOURCE_ODBC") or "").strip("\"' ")
         if not odbc or ("SERVER=" not in odbc.upper() and "DSN=" not in odbc.upper()):
             if env.get("SOURCE_DB_SERVER"):
