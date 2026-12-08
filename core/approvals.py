@@ -286,10 +286,10 @@ def summarize_covered_employees(covered_map):
     return summary
 
 
-def route(app_code, applicant):
+def route(app_code, applicant, site_id=None):
     """Boxes from the entry point up to the top, or raise ApprovalError. [] when the app has no chart."""
     nodes_q = ApprovalNode.query.filter_by(app_code=app_code)
-    applicant_site_id = getattr(applicant, "site_id", None)
+    applicant_site_id = site_id or getattr(applicant, "site_id", None)
     if applicant_site_id:
         site_nodes = nodes_q.filter_by(site_id=applicant_site_id).all()
         nodes = site_nodes if site_nodes else nodes_q.filter(ApprovalNode.site_id.is_(None)).all()
@@ -326,10 +326,10 @@ def route(app_code, applicant):
     return path
 
 
-def plan(app_code, applicant, context):
+def plan(app_code, applicant, context, site_id=None):
     """Dry run: [{label, approvers, note, error}] - also shown on the request form."""
     try:
-        path = route(app_code, applicant)
+        path = route(app_code, applicant, site_id=site_id)
     except ApprovalError as exc:
         return [{"label": "Route", "approvers": [], "note": "", "error": str(exc)}]
     rows = []
@@ -347,9 +347,9 @@ def plan(app_code, applicant, context):
     return rows
 
 
-def start(app_code, ref_id, applicant, context):
+def start(app_code, ref_id, applicant, context, site_id=None):
     """Create tasks for a (re)submission. Returns 'pending' or 'approved' (nothing to approve)."""
-    rows = plan(app_code, applicant, context)
+    rows = plan(app_code, applicant, context, site_id=site_id)
     for row in rows:
         if row["error"]:
             raise ApprovalError(row["error"])

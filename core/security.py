@@ -5,7 +5,7 @@ from functools import wraps
 from flask import abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from core.db import db
-from core.models import Employee
+from core.models import Employee, ensure_employee_sites_ready
 
 OPEN_ENDPOINTS = {
     "auth.login", "auth.send_otp", "auth.verify_otp", "auth.password_login",
@@ -23,6 +23,9 @@ def csrf_token():
 
 
 def init_app(app):
+    with app.app_context():
+        ensure_employee_sites_ready()
+
     @app.before_request
     def _load_user_and_guard():
         g.user = db.session.get(Employee, session["emp_id"]) if "emp_id" in session else None
@@ -38,6 +41,11 @@ def init_app(app):
                 g.site = db.session.get(Site, active_sid)
                 if not g.site or not g.site.is_active:
                     g.site = g.user.site or Site.query.filter_by(is_active=True).first()
+                elif not g.user.is_superadmin:
+                    from core.access import user_switchable_sites
+                    allowed = {s.id for s in user_switchable_sites(g.user)}
+                    if allowed and g.site.id not in allowed:
+                        g.site = g.user.site or Site.query.filter_by(is_active=True).first()
             else:
                 g.site = g.user.site or Site.query.filter_by(is_active=True).first()
             g.site_id = g.site.id if g.site else None
@@ -47,7 +55,7 @@ def init_app(app):
                 target_site = db.session.get(Site, req_sid)
                 if target_site and target_site.is_active:
                     from core.access import can
-                    if (g.user.is_superadmin or g.user.site_id == target_site.id
+                    if (g.user.is_superadmin or g.user.belongs_to_site(target_site.id)
                             or can(g.user, "guest_house", "desk", site_id=target_site.id)
                             or can(g.user, "guest_house", "admin", site_id=target_site.id)):
                         session["active_site_id"] = target_site.id
@@ -70,7 +78,7 @@ def init_app(app):
 
     @app.context_processor
     def _template_globals():
-        from core.access import can, visible_apps
+        from core.access import can, user_switchable_sites, visible_apps
         from core.models import Notification, Site
         from core.notify import unread
         from core.registry import APPS
@@ -78,7 +86,7 @@ def init_app(app):
         return {"csrf_token": csrf_token, "can": can, "APPS": APPS, "visible_apps": visible_apps, "current_user": user,
                 "current_site": g.get("site"),
                 "current_site_id": g.get("site_id"),
-                "available_sites": lambda: Site.query.filter_by(is_active=True).order_by(Site.name).all() if user else [],
+                "available_sites": lambda: user_switchable_sites(user) if user else [],
                 "unread_count": lambda: unread(user).count() if user else 0,
                 "recent_notes": lambda: Notification.query.filter_by(employee_id=user.employee_id)
                 .order_by(Notification.id.desc()).limit(8).all() if user else [],

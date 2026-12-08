@@ -4,9 +4,9 @@ from flask import Blueprint, abort, current_app, g, jsonify, redirect, render_te
 from sqlalchemy import or_
 
 from core import approvals
-from core.access import visible_apps
+from core.access import user_switchable_sites, visible_apps
 from core.db import db
-from core.models import Employee, Notification
+from core.models import Employee, Notification, emp_in_site
 from core.notify import unread
 from core.registry import APPS
 
@@ -90,7 +90,7 @@ def search_employees():
             Employee.designation.ilike(like), Employee.department.ilike(like)),
     )
     if g.get("site_id") and not request.args.get("all_sites"):
-        query = query.filter(Employee.site_id == g.site_id)
+        query = query.filter(emp_in_site(g.site_id))
     people = query.order_by(Employee.name).limit(15).all()
     return jsonify([p.to_brief() for p in people])
 
@@ -108,7 +108,10 @@ def switch_site(site_id):
     from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
     from core.models import Site
     target = db.session.get(Site, site_id)
+    allowed_ids = {s.id for s in user_switchable_sites(g.user)}
     if target and target.is_active:
+        if not (g.user.is_superadmin or target.id in allowed_ids):
+            abort(403)
         session["active_site_id"] = target.id
     ref = request.referrer
     if ref:
@@ -131,13 +134,13 @@ def email_approval_action(token):
     except approvals.ApprovalError as exc:
         return render_template("approvals/email_action.html", error=str(exc)), 400
 
+    record = approvals._record(task)
     # Auto-authenticate the approver via valid cryptographic token
     session["emp_id"] = actor.employee_id
-    if actor.site_id:
-        session["active_site_id"] = actor.site_id
+    target_sid = getattr(record, "site_id", None) or actor.site_id
+    if target_sid:
+        session["active_site_id"] = target_sid
     g.user = actor
-
-    record = approvals._record(task)
     req_no = getattr(record, "req_no", record.approval_title)
     applicant = getattr(record, "applicant", None)
     app_name = applicant.name if applicant else "Employee"

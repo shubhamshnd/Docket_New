@@ -1579,6 +1579,72 @@ def test_hod_drag_drop_auto_links_employees_and_preserves_other_sites(app):
     assert "1 Staff" in page and "1 Assoc" in page
 
 
+def test_multi_site_employee_visibility_and_site_switcher(app):
+    from core import access
+    from core.models import AppGrant, Site
+
+    with app.app_context():
+        jgd = Site.query.filter_by(code="5110").one()
+        dhr = Site.query.filter_by(code="5130").one()
+        jnpa = Site(code="5120", name="JSW JNPA")
+        db.session.add(jnpa)
+        emp = Employee(
+            employee_id="4050163", name="SAMEER GAYAKWAD", designation="Unit Head",
+            department="Management", email="sameer@example.com", site_id=dhr.id, source="manual", status="Active",
+        )
+        db.session.add(emp)
+        db.session.flush()
+        db.session.add(AppGrant(app_code="guest_house", permission="desk", subject_type="employee", subject_value="4050163", site_id=jgd.id))
+        db.session.commit()
+        jgd_id, dhr_id, jnpa_id = jgd.id, dhr.id, jnpa.id
+
+    admin = as_user(app.test_client(), "admin")
+    # Assign SAMEER GAYAKWAD to both Jaigarh and Dharamtar via employee edit form
+    res = admin.post(f"/admin/employees/4050163", data={
+        "name": "SAMEER GAYAKWAD",
+        "designation": "Unit Head",
+        "department": "Management",
+        "email": "sameer@example.com",
+        "site_id": str(dhr_id),
+        "has_site_ids": "1",
+        "site_ids": [str(jgd_id), str(dhr_id)],
+        "status": "Active",
+    })
+    assert res.status_code == 302
+
+    # Visible in Admin -> Employees for BOTH Jaigarh and Dharamtar, and not JNPA
+    jgd_emps = admin.get(f"/admin/employees?site={jgd_id}&q=SAMEER").get_data(as_text=True)
+    dhr_emps = admin.get(f"/admin/employees?site={dhr_id}&q=SAMEER").get_data(as_text=True)
+    jnpa_emps = admin.get(f"/admin/employees?site={jnpa_id}&q=SAMEER").get_data(as_text=True)
+    assert "SAMEER GAYAKWAD" in jgd_emps and "JSW Jaigarh Port" in jgd_emps and "JSW Dharamtar" in jgd_emps
+    assert "SAMEER GAYAKWAD" in dhr_emps
+    assert "SAMEER GAYAKWAD" not in jnpa_emps
+
+    # Visible in /api/employees, Org Chart palette, and Other Apps Employee Access across both sites
+    for sid in (jgd_id, dhr_id):
+        assert admin.post(f"/switch-site/{sid}").status_code == 302
+        api_hits = admin.get("/api/employees?q=SAMEER").get_json()
+        assert any(h["id"] == "4050163" for h in api_hits)
+        chart_html = admin.get("/admin/apps/guest_house?tab=approvals").get_data(as_text=True)
+        assert 'data-drag-emp="4050163"' in chart_html
+        other_access_html = admin.get("/admin/apps/other_apps?tab=emp_access").get_data(as_text=True)
+        assert "4050163" in other_access_html
+
+    # holders() and holder_emails() find him on Jaigarh even though his primary site_id is Dharamtar
+    with app.app_context():
+        assert any(e.employee_id == "4050163" for e in access.holders("guest_house", "desk", site_id=jgd_id))
+        assert "sameer@example.com" in access.holder_emails("guest_house", "desk", site_id=jgd_id)
+
+    # Sameer (non-superadmin) sees the top-bar site switcher for his 2 sites and cannot switch to JNPA
+    sameer_client = as_user(app.test_client(), "4050163")
+    home_html = sameer_client.get("/").get_data(as_text=True)
+    assert 'id="siteMenu"' in home_html
+    assert "JSW Jaigarh Port" in home_html and "JSW Dharamtar" in home_html
+    assert "JSW JNPA" not in home_html
+    assert sameer_client.post(f"/switch-site/{jgd_id}").status_code == 302
+    assert sameer_client.post(f"/switch-site/{jnpa_id}").status_code == 403
+
+
 
 
 

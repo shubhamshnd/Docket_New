@@ -53,11 +53,11 @@
         {% if e.company_name %}<div class="small muted" style="font-size:11px;color:#64748b;">{{ e.company_name }}</div>{% endif %}
       </td>
       <td>
-        {% if e.site %}
-          <span class="badge" style="background:#e0f2fe;color:#0369a1;font-size:11px;">{{ e.site.name }} ({{ e.site.code }})</span>
+        {% for st in e.all_sites %}
+          <span class="badge" style="background:#e0f2fe;color:#0369a1;font-size:11px;margin:1px 2px 1px 0">{{ st.name }} ({{ st.code }})</span>
         {% else %}
           <span class="badge" style="background:#f1f5f9;color:#64748b;font-size:11px;">Unassigned</span>
-        {% endif %}
+        {% endfor %}
       </td>
       <td>{{ e.designation or '' }}</td><td>{{ e.department or '' }}</td>
       <td>{{ e.manager.name if e.manager else '' }}{% if e.manager_locked %} <span class="small muted" title="Set by hand; sync won't change it">(manual)</span>{% endif %}</td>

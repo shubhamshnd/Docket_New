@@ -592,7 +592,7 @@ def _submit(req, is_resubmit):
     if not req.req_no:
         req.req_no = f"{get_setting(CODE, 'request_prefix')}-{req.submitted_at:%Y}-{req.id:05d}"
     try:
-        outcome = approvals.start(CODE, req.id, g.user, req.approval_context())
+        outcome = approvals.start(CODE, req.id, g.user, req.approval_context(), site_id=_req_site_id(req))
     except approvals.ApprovalError as exc:
         return str(exc)
     log_activity(CODE, req.id, g.user, "Resubmitted" if is_resubmit else "Submitted")
@@ -719,7 +719,7 @@ def _form_page(req, errors=(), copy_of=None):
         flash(e, "error")
     with db.session.no_autoflush:
         guests = req.guests or [Guest()]
-        chain = approvals.plan(CODE, g.user, req.approval_context())
+        chain = approvals.plan(CODE, g.user, req.approval_context(), site_id=_req_site_id(req) or g.get("site_id"))
         vt = get_visit_types()
         if req.visit_type and req.visit_type not in vt:
             vt = [req.visit_type] + [x for x in vt if x != req.visit_type]
@@ -1169,7 +1169,7 @@ def get_applicant_hierarchy(req):
         ctx = req.approval_context()
         if any(g.stay_type == "hotel" for g in req.guests):
             ctx["needs_hotel"] = True
-        path = approvals.route(CODE, applicant)
+        path = approvals.route(CODE, applicant, site_id=_req_site_id(req))
         for node in path:
             if not node.condition_matches(ctx):
                 continue

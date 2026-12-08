@@ -11,6 +11,7 @@
     <dt>Email</dt><dd>{% if emp.email %}<a href="mailto:{{ emp.email }}">{{ emp.email }}</a>{% else %}-{% endif %}</dd>
     <dt>Phone</dt><dd>{{ emp.phone or '-' }}</dd>
     <dt>Status</dt><dd>{{ emp.status }}</dd>
+    <dt>Sites</dt><dd>{% for s in emp.all_sites %}<span class="badge">{{ s.name }} ({{ s.code }})</span> {% else %}-{% endfor %}</dd>
     <dt>Reports to</dt><dd>{% if emp.manager %}<a href="{{ url_for('main.person', emp_id=emp.manager.employee_id) }}">{{ emp.manager.name }}</a>{% else %}-{% endif %}</dd>
   </dl></div>
   <div class="card"><h2>Direct reports ({{ reports|length }})</h2>

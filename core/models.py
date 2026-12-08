@@ -2,9 +2,17 @@
 import json
 from datetime import datetime
 
+from sqlalchemy import inspect, text
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from core.db import db
+
+
+employee_sites = db.Table(
+    "employee_sites",
+    db.Column("employee_id", db.String(50), db.ForeignKey("employees.employee_id", ondelete="CASCADE"), primary_key=True),
+    db.Column("site_id", db.Integer, db.ForeignKey("sites.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
 
 
 approval_node_members = db.Table(
@@ -63,6 +71,26 @@ class Employee(db.Model):
 
     manager = db.relationship("Employee", remote_side=[employee_id])
     site = db.relationship("Site", foreign_keys=[site_id])
+    sites = db.relationship("Site", secondary=employee_sites, order_by="Site.name")
+
+    @property
+    def all_site_ids(self):
+        ids = {s.id for s in (self.sites or []) if s is not None}
+        if self.site_id:
+            ids.add(self.site_id)
+        return ids
+
+    @property
+    def all_sites(self):
+        by_id = {s.id: s for s in (self.sites or []) if s is not None}
+        if self.site_id and self.site_id not in by_id and self.site is not None:
+            by_id[self.site_id] = self.site
+        return sorted(by_id.values(), key=lambda s: (0 if s.id == self.site_id else 1, (s.name or "").lower()))
+
+    def belongs_to_site(self, site_id):
+        if not site_id:
+            return True
+        return site_id in self.all_site_ids
 
     @property
     def is_active(self):
@@ -91,14 +119,40 @@ class Employee(db.Model):
             "site_id": self.site_id,
             "site_code": self.site.code if self.site else None,
             "site_name": self.site.name if self.site else None,
+            "site_names": [s.name for s in self.all_sites],
         }
+
+
+def emp_in_site(site_id, include_unassigned=False):
+    """Filter matching employees assigned to site_id (via primary site_id or employee_sites)."""
+    cond = (Employee.site_id == site_id) | Employee.sites.any(Site.id == site_id)
+    if include_unassigned:
+        cond = cond | (Employee.site_id.is_(None) & ~Employee.sites.any())
+    return cond
+
+
+def ensure_employee_sites_ready():
+    """Create employee_sites on older databases that have not yet run alembic upgrade."""
+    try:
+        insp = inspect(db.engine)
+        if not insp.has_table("employees") or not insp.has_table("sites"):
+            return
+        if not insp.has_table("employee_sites"):
+            employee_sites.create(db.engine, checkfirst=True)
+            db.session.execute(text(
+                "INSERT INTO employee_sites (employee_id, site_id) "
+                "SELECT employee_id, site_id FROM employees WHERE site_id IS NOT NULL"
+            ))
+            db.session.commit()
+    except Exception:
+        db.session.rollback()
 
 
 def departments(site_id=None):
     """Department names, straight from the employee master."""
     q = db.session.query(Employee.department).filter(Employee.department.isnot(None))
     if site_id:
-        q = q.filter(Employee.site_id == site_id)
+        q = q.filter(emp_in_site(site_id))
     rows = q.distinct()
     return sorted(d for (d,) in rows if d)
 

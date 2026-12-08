@@ -1,11 +1,12 @@
 """Platform administration: people & hierarchy (super admin), app configuration (super admin or app admin)."""
 from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
 from sqlalchemy import or_
+from sqlalchemy.orm import selectinload
 
 from core import approvals, sync
 from core.access import can
 from core.db import db
-from core.models import AppGrant, ApprovalNode, Employee, Site, departments as all_departments
+from core.models import AppGrant, ApprovalNode, Employee, Site, departments as all_departments, emp_in_site
 from core.registry import APPS, get_setting, set_setting
 from core.security import superadmin_required
 
@@ -25,7 +26,7 @@ def index():
         abort(403)
     base = Employee.query.filter_by(status="Active")
     if g.get("site_id"):
-        base = base.filter(Employee.site_id == g.site_id)
+        base = base.filter(emp_in_site(g.site_id))
     stats = {
         "employees": base.count(),
         "departments": len(all_departments(site_id=g.get("site_id"))),
@@ -51,13 +52,13 @@ def employees():
         selected_site = "all"
     elif site_param == "unassigned":
         selected_site = "unassigned"
-        query = query.filter(Employee.site_id.is_(None))
+        query = query.filter(Employee.site_id.is_(None), ~Employee.sites.any())
     elif site_param and site_param.isdigit():
         selected_site = int(site_param)
-        query = query.filter(Employee.site_id == selected_site)
+        query = query.filter(emp_in_site(selected_site))
     elif g.get("site_id"):
         selected_site = g.site_id
-        query = query.filter(Employee.site_id == g.site_id)
+        query = query.filter(emp_in_site(g.site_id))
     else:
         selected_site = "all"
 
@@ -74,9 +75,15 @@ def employees():
         query = query.filter(or_(Employee.name.ilike(like), Employee.employee_id.ilike(like),
                                  Employee.designation.ilike(like), Employee.email.ilike(like)))
     total = query.count()
-    people = query.order_by(Employee.name).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).all()
+    people = (
+        query.options(selectinload(Employee.site), selectinload(Employee.sites), selectinload(Employee.manager))
+        .order_by(Employee.name)
+        .offset((page - 1) * PAGE_SIZE)
+        .limit(PAGE_SIZE)
+        .all()
+    )
     sites = Site.query.filter_by(is_active=True).order_by(Site.name).all()
-    unassigned_count = Employee.query.filter(Employee.site_id.is_(None)).count()
+    unassigned_count = Employee.query.filter(Employee.site_id.is_(None), ~Employee.sites.any()).count()
     dept_site = selected_site if isinstance(selected_site, int) else None
     return render_template("admin/employees.html", people=people, total=total, page=page, page_size=PAGE_SIZE,
                            departments=all_departments(site_id=dept_site), source=source, sites=sites, selected_site=selected_site,
@@ -90,7 +97,7 @@ def bulk_assign_site():
     emp_ids = request.form.getlist("emp_ids")
     if site_id:
         if request.form.get("assign_unassigned"):
-            count = Employee.query.filter(Employee.site_id.is_(None)).update({"site_id": site_id}, synchronize_session=False)
+            count = Employee.query.filter(Employee.site_id.is_(None), ~Employee.sites.any()).update({"site_id": site_id}, synchronize_session=False)
             db.session.commit()
             flash(f"Assigned {count} unassigned employees to selected site.", "success")
         elif emp_ids:
@@ -123,8 +130,22 @@ def employee_edit(emp_id=None):
         emp.name = emp.name or emp.employee_id
         emp.status = emp.status or "Active"
         emp.email = f.get("email", "").strip().lower() or None
-        site_id_val = f.get("site_id", type=int)
-        emp.site_id = site_id_val if site_id_val else None
+        site_id_val = f.get("site_id", type=int) or None
+        picked_site_ids = {int(x) for x in f.getlist("site_ids") if str(x).isdigit()}
+        if f.get("has_site_ids") == "1":
+            if site_id_val:
+                picked_site_ids.add(site_id_val)
+            elif picked_site_ids:
+                first_site = Site.query.filter(Site.id.in_(picked_site_ids)).order_by(Site.id).first()
+                site_id_val = first_site.id if first_site else None
+            emp.site_id = site_id_val
+            emp.sites = Site.query.filter(Site.id.in_(picked_site_ids)).all() if picked_site_ids else []
+        else:
+            emp.site_id = site_id_val
+            if site_id_val:
+                site_obj = db.session.get(Site, site_id_val)
+                if site_obj and site_obj not in emp.sites:
+                    emp.sites.append(site_obj)
         manager = _emp_or_none(f.get("manager_id"))
         if f.get("manager_id") and manager is None:
             flash("Reporting manager not found.", "error")
@@ -141,7 +162,8 @@ def employee_edit(emp_id=None):
         if f.get("password"):
             emp.set_password(f["password"])
 
-        target_ext_site_id = emp.site_id or g.get("site_id")
+        curr_sid = g.get("site_id")
+        target_ext_site_id = (curr_sid if curr_sid and emp.belongs_to_site(curr_sid) else None) or emp.site_id or curr_sid
         if "other_apps" in APPS and target_ext_site_id and f.get("has_other_apps_section") == "1":
             from modules.other_apps.views import _sync_employee_app_grants
             picked_ids = {int(x) for x in f.getlist("other_app_ids") if str(x).isdigit()}
@@ -150,9 +172,9 @@ def employee_edit(emp_id=None):
         db.session.commit()
         flash("Saved.", "success")
         return redirect(url_for("admin.employee_edit", emp_id=emp.employee_id))
-    from core.models import Site
     ext_apps, ext_direct_ids, ext_inherited_ids = [], set(), set()
-    ext_site_id = (emp.site_id if emp else None) or g.get("site_id")
+    curr_sid = g.get("site_id")
+    ext_site_id = (curr_sid if emp and curr_sid and emp.belongs_to_site(curr_sid) else None) or (emp.site_id if emp else None) or curr_sid
     if "other_apps" in APPS and ext_site_id:
         from modules.other_apps.models import ExternalApp, ExternalAppGrant, ensure_other_apps_ready
         ensure_other_apps_ready()
@@ -400,10 +422,10 @@ def app_config(code):
         nodes_q = nodes_q.filter_by(site_id=curr_site_id)
     nodes = nodes_q.order_by(ApprovalNode.position, ApprovalNode.id).all()
     preview_emp = _emp_or_none(request.args.get("preview"))
-    preview = approvals.plan(code, preview_emp, {k: True for k in app.conditions}) if preview_emp else None
+    preview = approvals.plan(code, preview_emp, {k: True for k in app.conditions}, site_id=curr_site_id) if preview_emp else None
     people_q = Employee.query.filter_by(status="Active")
     if curr_site_id:
-        people_q = people_q.filter(Employee.site_id == curr_site_id)
+        people_q = people_q.filter(emp_in_site(curr_site_id))
     people = people_q.order_by(Employee.name).all()
     covered_summary = approvals.summarize_covered_employees(approvals.covered_employees_map(nodes, people))
     hod_node_ids = {n.id for n in nodes if approvals.is_hod_level(n)}
@@ -435,7 +457,7 @@ def approval_node_employees(code, node_id):
     nodes = nodes_q.order_by(ApprovalNode.position, ApprovalNode.id).all()
     people_q = Employee.query.filter_by(status="Active")
     if target_site_id:
-        people_q = people_q.filter(Employee.site_id == target_site_id)
+        people_q = people_q.filter(emp_in_site(target_site_id))
     people = people_q.order_by(Employee.name).all()
     covered = approvals.covered_employees_map(nodes, people)
     emps = covered.get(node.id, [])
@@ -655,4 +677,5 @@ def sites_page():
 
     sites = Site.query.order_by(Site.code).all()
     return render_template("admin/sites.html", sites=sites)
+    
 

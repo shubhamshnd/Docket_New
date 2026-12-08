@@ -1,6 +1,6 @@
 from flask import g
 
-from core.models import AppGrant, Employee
+from core.models import AppGrant, ApprovalNode, Employee, Site, emp_in_site
 from core.registry import APPS, get_setting
 
 
@@ -55,17 +55,17 @@ def holders(app_code, perm, site_id=None):
         if gr.subject_type == "employee":
             eq = Employee.query.filter_by(employee_id=gr.subject_value)
             if sid is not None:
-                eq = eq.filter((Employee.site_id == sid) | (Employee.site_id.is_(None)))
+                eq = eq.filter(emp_in_site(sid, include_unassigned=True))
             found = eq.all()
         elif gr.subject_type == "department":
             eq = Employee.query.filter_by(department=gr.subject_value)
             if sid is not None:
-                eq = eq.filter((Employee.site_id == sid) | (Employee.site_id.is_(None)))
+                eq = eq.filter(emp_in_site(sid, include_unassigned=True))
             found = eq.all()
         elif gr.subject_type == "email":
             eq = Employee.query.filter(Employee.email.ilike(gr.subject_value))
             if sid is not None:
-                eq = eq.filter((Employee.site_id == sid) | (Employee.site_id.is_(None)))
+                eq = eq.filter(emp_in_site(sid, include_unassigned=True))
             found = eq.all()
         else:
             found = []
@@ -89,14 +89,40 @@ def holder_emails(app_code, perm, site_id=None):
         elif gr.subject_type == "employee":
             emp = Employee.query.filter_by(employee_id=gr.subject_value).first()
             if emp and emp.is_active and emp.email:
-                if sid is None or emp.site_id is None or emp.site_id == sid:
+                if sid is None or not emp.all_site_ids or emp.belongs_to_site(sid):
                     emails.add(emp.email.strip().lower())
         elif gr.subject_type == "department":
             eq = Employee.query.filter_by(department=gr.subject_value, is_active=True)
             if sid is not None:
-                eq = eq.filter((Employee.site_id == sid) | (Employee.site_id.is_(None)))
+                eq = eq.filter(emp_in_site(sid, include_unassigned=True))
             for emp in eq:
                 if emp.email:
                     emails.add(emp.email.strip().lower())
 
     return sorted(list(emails))
+
+
+def user_switchable_sites(emp):
+    """Active Site objects accessible to emp for top-bar site switching."""
+    if emp is None:
+        return []
+    if emp.is_superadmin:
+        return Site.query.filter_by(is_active=True).order_by(Site.name).all()
+    allowed_ids = set(emp.all_site_ids)
+    grant_sites = (
+        AppGrant.query
+        .filter_by(subject_type="employee", subject_value=emp.employee_id)
+        .filter(AppGrant.site_id.isnot(None))
+        .all()
+    )
+    allowed_ids.update(gr.site_id for gr in grant_sites if gr.site_id)
+    node_sites = (
+        ApprovalNode.query
+        .filter(ApprovalNode.members.any(Employee.employee_id == emp.employee_id))
+        .filter(ApprovalNode.site_id.isnot(None))
+        .all()
+    )
+    allowed_ids.update(n.site_id for n in node_sites if n.site_id)
+    if not allowed_ids:
+        return []
+    return Site.query.filter(Site.is_active.is_(True), Site.id.in_(allowed_ids)).order_by(Site.name).all()

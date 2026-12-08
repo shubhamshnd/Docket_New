@@ -16,13 +16,26 @@
     <div class="field"><label>Gender</label><input type="text" name="gender" value="{{ emp.gender or '' if emp else '' }}"></div>
     <div class="field"><label>Category</label><input type="text" name="category" value="{{ emp.category or '' if emp else '' }}"></div>
     <div class="field"><label>Company Name</label><input type="text" name="company_name" value="{{ emp.company_name or '' if emp else '' }}" placeholder="e.g. JSW Jaigarh Port Ltd"></div>
-    <div class="field"><label>Site / Location</label>
+    <div class="field"><label>Primary Site / Location</label>
       <select name="site_id">
         <option value="">-- Unassigned --</option>
         {% for st in sites %}
         <option value="{{ st.id }}" {{ 'selected' if emp and emp.site_id == st.id }}>{{ st.name }} ({{ st.code }})</option>
         {% endfor %}
       </select>
+    </div>
+    <div class="field" style="grid-column:span 2">
+      <label>Active / Visible in Sites <span class="muted small" style="font-weight:400">(tick multiple sites for multi-site heads/staff)</span></label>
+      <input type="hidden" name="has_site_ids" value="1">
+      {% set emp_sids = emp.all_site_ids if emp else set() %}
+      <div class="row" style="gap:14px;flex-wrap:wrap;padding:6px 0">
+        {% for st in sites %}
+        <label style="margin:0;font-weight:400;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" name="site_ids" value="{{ st.id }}" {{ 'checked' if st.id in emp_sids }} style="width:auto;height:auto">
+          <span>{{ st.name }} ({{ st.code }})</span>
+        </label>
+        {% endfor %}
+      </div>
     </div>
     <div class="field"><label>Status</label><select name="status">{% for s in ['Active', 'Inactive'] %}<option {{ 'selected' if emp and emp.status == s }}>{{ s }}</option>{% endfor %}</select></div>
     <div class="field"><label>Reporting manager (employee ID)</label><input type="text" name="manager_id" data-emp value="{{ emp.reporting_manager_id or '' if emp else '' }}">

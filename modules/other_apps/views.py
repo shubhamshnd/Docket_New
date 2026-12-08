@@ -6,7 +6,7 @@ from werkzeug.utils import secure_filename
 
 from core.access import can
 from core.db import db
-from core.models import AppGrant, Employee, Site, departments as all_departments
+from core.models import AppGrant, Employee, Site, departments as all_departments, emp_in_site
 from core.security import permission_required
 
 from .models import (
@@ -200,7 +200,7 @@ def _access_context(site_id, emp_id=""):
         grants_by_app.setdefault(gr.external_app_id, []).append(gr)
 
     site_employees = (Employee.query
-                      .filter_by(site_id=site_id, status="Active")
+                      .filter(emp_in_site(site_id), Employee.status == "Active")
                       .order_by(Employee.name)
                       .all()) if site_id else []
 

@@ -36,7 +36,7 @@
   <div class="tb-actions">
     {% if current_site %}
       {% set all_sites = available_sites() %}
-      {% if all_sites|length > 1 and current_user.is_superadmin %}
+      {% if all_sites|length > 1 %}
         <div class="menu" id="siteMenu">
           <button class="btn btn-sm btn-outline" style="height:32px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:0 10px;font-weight:600;border-radius:6px;" aria-label="Switch site" aria-expanded="false">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
