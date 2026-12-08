@@ -27,7 +27,7 @@
     <div class="field" style="grid-column:span 2">
       <label>Active / Visible in Sites <span class="muted small" style="font-weight:400">(tick multiple sites for multi-site heads/staff)</span></label>
       <input type="hidden" name="has_site_ids" value="1">
-      {% set emp_sids = emp.all_site_ids if emp else set() %}
+      {% set emp_sids = emp.all_site_ids if emp else [] %}
       <div class="row" style="gap:14px;flex-wrap:wrap;padding:6px 0">
         {% for st in sites %}
         <label style="margin:0;font-weight:400;display:inline-flex;align-items:center;gap:6px;cursor:pointer">

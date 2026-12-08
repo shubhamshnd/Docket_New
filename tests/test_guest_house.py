@@ -1644,6 +1644,37 @@ def test_multi_site_employee_visibility_and_site_switcher(app):
     assert sameer_client.post(f"/switch-site/{jgd_id}").status_code == 302
     assert sameer_client.post(f"/switch-site/{jnpa_id}").status_code == 403
 
+    # Add new employee page renders cleanly and supports multi-site selection
+    add_page = admin.get("/admin/employees/new")
+    assert add_page.status_code == 200
+    assert "Active / Visible in Sites" in add_page.get_data(as_text=True)
+    create_res = admin.post("/admin/employees/new", data={
+        "employee_id": "NEW_MULTI",
+        "name": "Multi Site Hire",
+        "site_id": str(jgd_id),
+        "has_site_ids": "1",
+        "site_ids": [str(jgd_id), str(dhr_id)],
+        "status": "Active",
+    })
+    assert create_res.status_code == 302
+    with app.app_context():
+        created = db.session.get(Employee, "NEW_MULTI")
+        assert created is not None and created.all_site_ids == {jgd_id, dhr_id}
+
+    # Employee sync (file upload) completes and preserves manually edited multi-site accounts
+    csv_bytes = b"Employee ID,Employee Name,Department,Employee Status\n9001,Sync Hire,OPERATIONS,Active\n4050163,Overwritten Attempt,IT,Active\n"
+    sync_res = admin.post("/admin/sync", data={
+        "mode": "file",
+        "target_site_id": str(dhr_id),
+        "file": (io.BytesIO(csv_bytes), "emp.csv"),
+    }, content_type="multipart/form-data")
+    assert sync_res.status_code == 200
+    sync_html = sync_res.get_data(as_text=True)
+    assert "Sync completed!" in sync_html and "Sync Results" in sync_html
+    with app.app_context():
+        assert db.session.get(Employee, "9001").site_id == dhr_id
+        assert db.session.get(Employee, "4050163").all_site_ids == {jgd_id, dhr_id}
+
 
 
 
