@@ -33,14 +33,21 @@
 </div>
 <div class="tiles" id="extTiles">
   {% for a in apps %}
+    {% set tile_icon %}
+      {% if a.icon_file %}
+        <img src="{{ url_for('other_apps.app_icon', filename=a.icon_file) }}" alt="{{ a.name }}" style="width:120px;height:120px;object-fit:contain;border-radius:12px;position:relative;z-index:1;display:block;">
+      {% else %}
+        {{ external_app_icon(a.name, a.code, a.color) }}
+      {% endif %}
+    {% endset %}
     {% if a.launch_url %}
     <a class="tile" href="{{ a.launch_url }}" target="_blank" rel="noopener noreferrer" title="{{ a.display_url }}" data-search="{{ (a.name ~ ' ' ~ a.code ~ ' ' ~ a.display_url)|lower }}">
-      <div class="tile-wrap"><div class="tile-box">{{ external_app_icon(a.name, a.code, a.color) }}</div></div>
+      <div class="tile-wrap"><div class="tile-box">{{ tile_icon }}</div></div>
       {{ a.name }}
     </a>
     {% else %}
     <span class="tile tile-off" title="URL not configured yet" data-search="{{ (a.name ~ ' ' ~ a.code)|lower }}">
-      <div class="tile-wrap"><div class="tile-box">{{ external_app_icon(a.name, a.code, a.color) }}</div></div>
+      <div class="tile-wrap"><div class="tile-box">{{ tile_icon }}</div></div>
       {{ a.name }}
     </span>
     {% endif %}

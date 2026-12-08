@@ -1867,7 +1867,10 @@ def _read_arrangement_fields(req):
             guest.departure = departure  # extensions / early departures
         else:
             errors.append(f"{guest.name}: check the arrival / departure.")
-        guest.stay_type = f.get(p + "stay_type") if f.get(p + "stay_type") in STAY_TYPES else None
+        if not req.need_guest_house and not req.need_hotel:
+            guest.stay_type = "none"
+        else:
+            guest.stay_type = f.get(p + "stay_type") if f.get(p + "stay_type") in STAY_TYPES else None
         guest.remarks = f.get(p + "remarks", "").strip()
         guest.room_id = guest.hotel_id = None
         if guest.stay_type == "guest_house":

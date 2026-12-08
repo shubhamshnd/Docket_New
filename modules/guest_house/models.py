@@ -17,7 +17,7 @@ VISIT_TYPES = ["Official visit", "Audit", "Customer", "Vendor / Contractor", "In
                "New joinee", "Group company", "Government / Statutory", "Other"]
 EXPENSES_BY = ["Company", "Department (cost centre)", "Guest / Visitor", "Group company"]
 STAY_TYPES = {"guest_house": "Guest house", "hotel": "Hotel", "none": "Not required"}
-TRIP_TYPES = ["Pickup", "Drop", "Local", "Pickup & drop", "Outstation"]
+TRIP_TYPES = ["Pickup", "Drop", "Local", "Pickup & drop", "Round trip", "Outstation"]
 
 
 class GuestHouse(db.Model):

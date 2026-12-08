@@ -8,7 +8,7 @@
   <title>{% block title %}One Nest{% endblock %} · One Nest</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v='20261203_1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v='20261208_2') }}">
   <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
 </head>
 <body>
@@ -22,6 +22,8 @@
   <button class="tb-apps" id="appsBtn" aria-label="All applications" aria-expanded="false">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
   </button>
+  <a class="tb-brand-corp" href="{{ url_for('main.home') }}" aria-label="JSW Infrastructure - One Nest home"><img class="tb-corp-logo" src="{{ url_for('static', filename='img/jsw_infrastructure.png') }}" alt="JSW Infrastructure"></a>
+  <span class="tb-brand-sep" aria-hidden="true"></span>
   <a class="tb-logo" href="{{ url_for('main.home') }}" aria-label="One Nest home"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt=""><span>One Nest</span></a>
   <nav class="switcher" id="switcher" aria-label="Applications">
     <a href="{{ url_for('main.tasks') }}">{{ icon('tasks') }}Requests &amp; Tasks</a>

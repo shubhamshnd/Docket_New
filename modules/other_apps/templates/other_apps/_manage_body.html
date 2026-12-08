@@ -1,13 +1,15 @@
+{% from "_icons.html" import external_app_icon %}
 <section class="card" style="margin-bottom:16px">
   <h2>Add Application for {{ site.name if site else 'Site' }}</h2>
-  <form method="post" class="row" style="align-items:flex-end;gap:10px">
+  <form method="post" enctype="multipart/form-data" class="row" style="align-items:flex-end;gap:10px">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="create">
-    <div style="width:80px"><label>Badge</label><input type="text" name="code" maxlength="10" placeholder="PB"></div>
-    <div style="flex:1;min-width:200px"><label class="req">Application Name</label><input type="text" name="name" required placeholder="e.g. Port Bird"></div>
-    <div style="flex:1;min-width:220px"><label>URL</label><input type="text" name="url" placeholder="https://..."></div>
-    <div style="width:76px"><label>Color</label><input type="color" name="color" value="#38bdf8" style="padding:2px;height:36px"></div>
-    <div style="width:70px"><label>Order</label><input type="number" name="sort_order" value="{{ items|length + 1 }}"></div>
+    <div style="width:76px"><label>Badge</label><input type="text" name="code" maxlength="10" placeholder="PB"></div>
+    <div style="flex:1;min-width:180px"><label class="req">Application Name</label><input type="text" name="name" required placeholder="e.g. Port Bird"></div>
+    <div style="flex:1;min-width:200px"><label>URL</label><input type="text" name="url" placeholder="https://..."></div>
+    <div style="min-width:190px"><label>Icon / Logo</label><input type="file" name="icon_file" accept=".png,.jpg,.jpeg,.webp,.gif,.ico,.svg" style="padding:5px 6px;font-size:12px"></div>
+    <div style="width:70px"><label>Color</label><input type="color" name="color" value="#38bdf8" style="padding:2px;height:36px"></div>
+    <div style="width:68px"><label>Order</label><input type="number" name="sort_order" value="{{ items|length + 1 }}"></div>
     <button class="btn btn-primary">+ Add App</button>
   </form>
 </section>
@@ -18,12 +20,13 @@
     <table class="tbl compact">
       <thead>
         <tr>
-          <th style="width:65px">Order</th>
-          <th style="width:75px">Code</th>
+          <th style="width:60px">Order</th>
+          <th style="width:68px">Code</th>
           <th>Application Name</th>
           <th>URL</th>
-          <th style="width:70px">Color</th>
-          <th style="width:85px">Status</th>
+          <th style="min-width:210px">Icon / Logo</th>
+          <th style="width:64px">Color</th>
+          <th style="width:82px">Status</th>
           <th style="width:140px">Actions</th>
         </tr>
       </thead>
@@ -31,16 +34,35 @@
         {% for item in items %}
         <tr>
           <td>
-            <form id="app-edit-{{ item.id }}" method="post">
+            <form id="app-edit-{{ item.id }}" method="post" enctype="multipart/form-data">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="action" value="update">
               <input type="hidden" name="app_id" value="{{ item.id }}">
             </form>
-            <input form="app-edit-{{ item.id }}" type="number" name="sort_order" value="{{ item.sort_order }}" style="min-width:52px;width:58px">
+            <input form="app-edit-{{ item.id }}" type="number" name="sort_order" value="{{ item.sort_order }}" style="min-width:50px;width:54px">
           </td>
-          <td><input form="app-edit-{{ item.id }}" type="text" name="code" value="{{ item.code }}" maxlength="10" style="min-width:56px;width:62px"></td>
+          <td><input form="app-edit-{{ item.id }}" type="text" name="code" value="{{ item.code }}" maxlength="10" style="min-width:52px;width:58px"></td>
           <td><input form="app-edit-{{ item.id }}" type="text" name="name" value="{{ item.name }}" required></td>
           <td><input form="app-edit-{{ item.id }}" type="text" name="url" value="{{ item.url }}" placeholder="http://..."></td>
+          <td>
+            <div class="row" style="gap:8px;flex-wrap:nowrap;align-items:center">
+              <div style="width:36px;height:36px;border-radius:8px;border:1px solid var(--border);background:#f4f5f7;display:grid;place-items:center;flex-shrink:0;overflow:hidden">
+                {% if item.icon_file %}
+                  <img src="{{ url_for('other_apps.app_icon', filename=item.icon_file) }}" alt="" style="width:32px;height:32px;object-fit:contain;display:block">
+                {% else %}
+                  <span style="width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center">{{ external_app_icon(item.name, item.code, item.color) }}</span>
+                {% endif %}
+              </div>
+              <div style="min-width:0;flex:1">
+                <input form="app-edit-{{ item.id }}" type="file" name="icon_file" accept=".png,.jpg,.jpeg,.webp,.gif,.ico,.svg" style="height:30px;padding:3px 5px;font-size:11.5px;min-width:150px">
+                {% if item.icon_file %}
+                  <label style="margin:3px 0 0;font-weight:400;font-size:11px;display:inline-flex;align-items:center;gap:4px">
+                    <input form="app-edit-{{ item.id }}" type="checkbox" name="clear_icon" value="1" style="width:auto;height:auto"> Remove uploaded icon
+                  </label>
+                {% endif %}
+              </div>
+            </div>
+          </td>
           <td><input form="app-edit-{{ item.id }}" type="color" name="color" value="{{ item.color }}" style="min-width:44px;width:48px;padding:2px"></td>
           <td>
             <label style="margin:0;font-weight:400"><input form="app-edit-{{ item.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if item.is_active }} style="width:auto;height:auto"> Active</label>
@@ -56,7 +78,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="7" class="empty">No applications configured for {{ site.name if site else 'this site' }}. Add them above.</td></tr>
+        <tr><td colspan="8" class="empty">No applications configured for {{ site.name if site else 'this site' }}. Add them above.</td></tr>
         {% endfor %}
       </tbody>
     </table>

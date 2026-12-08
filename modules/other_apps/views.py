@@ -1,4 +1,8 @@
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
+from pathlib import Path
+import uuid
+
+from flask import Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, send_from_directory, url_for
+from werkzeug.utils import secure_filename
 
 from core.access import can
 from core.db import db
@@ -15,10 +19,53 @@ from .models import (
 
 CODE = "other_apps"
 bp = Blueprint(CODE, __name__, template_folder="templates")
+ALLOWED_ICON_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".svg"}
+
+
+def _icon_upload_dir():
+    upload_dir = Path(current_app.instance_path) / "uploads" / "other_apps_icons"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    return upload_dir
+
+
+def _save_app_icon(file_obj):
+    """Save an uploaded icon image and return (filename, error_msg)."""
+    if not file_obj or not file_obj.filename:
+        return "", None
+    orig_name = Path(file_obj.filename).name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in ALLOWED_ICON_EXTS:
+        return "", f"Unsupported icon format '{ext or 'unknown'}'. Upload PNG, JPG, SVG, WEBP, GIF, or ICO."
+    safe_name = secure_filename(orig_name) or f"icon{ext}"
+    unique_name = f"app_{uuid.uuid4().hex[:10]}_{safe_name}"
+    file_obj.save(_icon_upload_dir() / unique_name)
+    return unique_name, None
+
+
+def _delete_icon_file(filename):
+    if not filename:
+        return
+    if ExternalApp.query.filter_by(icon_file=filename).count() > 0:
+        return
+    try:
+        target = _icon_upload_dir() / Path(filename).name
+        if target.is_file():
+            target.unlink()
+    except OSError:
+        pass
 
 
 def _can_manage(emp, site_id):
     return bool(emp and (emp.is_superadmin or can(emp, CODE, "admin", site_id=site_id) or can(emp, CODE, "masters", site_id=site_id)))
+
+
+@bp.get("/icon/<path:filename>")
+def app_icon(filename):
+    safe = Path(filename).name
+    resp = make_response(send_from_directory(_icon_upload_dir(), safe))
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+    return resp
 
 
 @bp.get("/")
@@ -186,8 +233,13 @@ def _handle_manage_post(site_id):
         if ExternalApp.query.filter_by(site_id=site_id, name=name).first():
             flash(f"'{name}' already exists for this site.", "error")
             return False
+        icon_file, icon_err = _save_app_icon(request.files.get("icon_file"))
+        if icon_err:
+            flash(icon_err, "error")
+            return False
         db.session.add(ExternalApp(
-            site_id=site_id, code=code, name=name, url=url, color=color, sort_order=sort_order, is_active=True
+            site_id=site_id, code=code, name=name, url=url, color=color,
+            icon_file=icon_file, sort_order=sort_order, is_active=True,
         ))
         db.session.commit()
         flash(f"Added '{name}'.", "success")
@@ -210,6 +262,15 @@ def _handle_manage_post(site_id):
         if dup:
             flash(f"Another app named '{new_name}' already exists.", "error")
             return False
+        new_icon, icon_err = _save_app_icon(request.files.get("icon_file"))
+        if icon_err:
+            flash(icon_err, "error")
+            return False
+        old_icon = item.icon_file
+        if new_icon:
+            item.icon_file = new_icon
+        elif request.form.get("clear_icon") == "1":
+            item.icon_file = ""
         item.name = new_name
         item.code = (request.form.get("code") or item.code).strip()[:10] or item.code
         item.url = normalize_app_url(request.form.get("url"))
@@ -218,13 +279,18 @@ def _handle_manage_post(site_id):
             item.sort_order = request.form.get("sort_order", type=int) or 0
         item.is_active = request.form.get("is_active") == "1"
         db.session.commit()
+        if old_icon and old_icon != item.icon_file:
+            _delete_icon_file(old_icon)
         flash(f"Updated '{item.name}'.", "success")
         return True
 
     if action == "delete":
         name = item.name
+        old_icon = item.icon_file
         db.session.delete(item)
         db.session.commit()
+        if old_icon:
+            _delete_icon_file(old_icon)
         flash(f"Deleted '{name}'.", "success")
         return True
 

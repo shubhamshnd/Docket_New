@@ -24,7 +24,11 @@ h1{font-size:22px} h2{font-size:17px} h3{font-size:15px}
   box-shadow:0 2px 6px rgba(0,0,0,.12)}
 .tb-apps{width:62px;height:100%;display:grid;place-items:center;background:none;border:0;color:#fff;cursor:pointer}
 .tb-apps:hover{background:rgba(255,255,255,.08)}
-.tb-logo{display:flex;align-items:center;gap:10px;color:#fff;margin-left:-8px;padding-right:8px}
+.tb-brand-corp{display:flex;align-items:center;margin-left:-8px;flex-shrink:0}
+.tb-brand-corp:hover{text-decoration:none}
+.tb-corp-logo{height:42px;width:auto;display:block;border-radius:9px;background:#fff;padding:4px 10px;box-shadow:0 1px 4px rgba(13,42,92,.22)}
+.tb-brand-sep{width:1px;height:34px;background:rgba(255,255,255,.32);flex-shrink:0}
+.tb-logo{display:flex;align-items:center;gap:10px;color:#fff;padding-right:8px}
 .tb-logo:hover{text-decoration:none}
 .tb-logo img{width:44px;height:44px;border-radius:12px;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
 .tb-logo span{font:500 22px/1 Roboto,sans-serif;letter-spacing:.3px}
@@ -254,6 +258,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue-2);
   .g2,.g3,.g4,.g6{grid-template-columns:1fr} .span2{grid-column:auto}
   .org-workspace{grid-template-columns:1fr} .org-palette{position:static}
   .topbar{gap:10px;padding-right:12px} .tb-actions{gap:12px}
+  .tb-corp-logo{height:36px} .tb-brand-sep{display:none}
   .wrap{padding:20px 16px 40px}
   .need{grid-template-columns:1fr}
   .kv{grid-template-columns:1fr}

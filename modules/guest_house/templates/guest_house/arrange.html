@@ -80,22 +80,33 @@
           </td>
           <td><input type="datetime-local" name="{{ p }}arrival" value="{{ dtl(gst.arrival) }}" {{ 'readonly' if gst.checked_in_at }} aria-label="Arrival">
             <input type="datetime-local" name="{{ p }}departure" value="{{ dtl(gst.departure) }}" style="margin-top:4px" aria-label="Departure"></td>
-          <td><select name="{{ p }}stay_type" data-switch=".guest-row" aria-label="Stay type"><option value="">- choose -</option>
-            {% for k, v in stay_types.items() %}<option value="{{ k }}" {{ 'selected' if gst.stay_type == k }}>{{ v }}</option>{% endfor %}</select></td>
-          <td style="min-width:300px">
-            <div data-when="guest_house"><select name="{{ p }}room_id" aria-label="Room"><option value="">- room -</option>
-              {% for room in rooms %}{% set clash = busy.get(gst.id, {}).get(room.id) %}
-                <option value="{{ room.id }}" {{ 'selected' if gst.room_id == room.id }} {{ 'disabled' if clash and gst.room_id != room.id }}>
-                  {{ room }} · {{ room.room_type }} · Occupancy: {{ room.capacity }}{% if clash %} - taken by {{ clash[0].name }} ({{ clash[0].request.req_no }}){% endif %}</option>
-              {% endfor %}</select>
-              <div class="help">Rooms held by other requests for these dates are greyed out. Guests of this request may share up to the room occupancy.</div></div>
-            <div data-when="hotel"><select name="{{ p }}hotel_id" aria-label="Hotel"><option value="">- hotel -</option>
-              {% for h in hotels %}<option value="{{ h.id }}" {{ 'selected' if gst.hotel_id == h.id }}>{{ h }}{% if h.tariff %} · {{ h.tariff }}{% endif %}</option>{% endfor %}</select>
-              <div class="row" style="margin-top:4px;flex-wrap:nowrap">
-                <input type="text" name="{{ p }}booking_ref" value="{{ gst.hotel_booking_ref or '' }}" placeholder="Booking ref">
-                <input type="text" name="{{ p }}hotel_room_no" value="{{ gst.hotel_room_no or '' }}" placeholder="Room no.">
-                <input type="number" step="0.01" min="0" name="{{ p }}hotel_cost" value="{{ gst.hotel_cost or '' }}" placeholder="Cost"></div></div>
-            <div data-when="none,"><span class="muted small">-</span></div>
+          <td>
+            {% if not req.need_guest_house and not req.need_hotel %}
+              <input type="hidden" name="{{ p }}stay_type" value="none">
+              <span class="badge" style="background:#f1f5f9;color:#475569">Not required</span>
+            {% else %}
+              <select name="{{ p }}stay_type" data-switch=".guest-row" aria-label="Stay type"><option value="">- choose -</option>
+                {% for k, v in stay_types.items() %}<option value="{{ k }}" {{ 'selected' if gst.stay_type == k }}>{{ v }}</option>{% endfor %}</select>
+            {% endif %}
+          </td>
+          <td style="min-width:{{ '100px' if (not req.need_guest_house and not req.need_hotel) else '300px' }}">
+            {% if not req.need_guest_house and not req.need_hotel %}
+              <span class="muted small">-</span>
+            {% else %}
+              <div data-when="guest_house"><select name="{{ p }}room_id" aria-label="Room"><option value="">- room -</option>
+                {% for room in rooms %}{% set clash = busy.get(gst.id, {}).get(room.id) %}
+                  <option value="{{ room.id }}" {{ 'selected' if gst.room_id == room.id }} {{ 'disabled' if clash and gst.room_id != room.id }}>
+                    {{ room }} · {{ room.room_type }} · Occupancy: {{ room.capacity }}{% if clash %} - taken by {{ clash[0].name }} ({{ clash[0].request.req_no }}){% endif %}</option>
+                {% endfor %}</select>
+                <div class="help">Rooms held by other requests for these dates are greyed out. Guests of this request may share up to the room occupancy.</div></div>
+              <div data-when="hotel"><select name="{{ p }}hotel_id" aria-label="Hotel"><option value="">- hotel -</option>
+                {% for h in hotels %}<option value="{{ h.id }}" {{ 'selected' if gst.hotel_id == h.id }}>{{ h }}{% if h.tariff %} · {{ h.tariff }}{% endif %}</option>{% endfor %}</select>
+                <div class="row" style="margin-top:4px;flex-wrap:nowrap">
+                  <input type="text" name="{{ p }}booking_ref" value="{{ gst.hotel_booking_ref or '' }}" placeholder="Booking ref">
+                  <input type="text" name="{{ p }}hotel_room_no" value="{{ gst.hotel_room_no or '' }}" placeholder="Room no.">
+                  <input type="number" step="0.01" min="0" name="{{ p }}hotel_cost" value="{{ gst.hotel_cost or '' }}" placeholder="Cost"></div></div>
+              <div data-when="none,"><span class="muted small">-</span></div>
+            {% endif %}
           </td>
           <td><input type="text" name="{{ p }}remarks" value="{{ gst.remarks or '' }}" aria-label="Remarks"></td>
         </tr>

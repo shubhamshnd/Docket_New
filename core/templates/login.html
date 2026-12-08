@@ -4,13 +4,16 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · One Nest</title>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v='20261208_2') }}">
   <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
 </head>
 <body>
 <div class="login">
   <div class="login-card">
-    <div class="brand"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="48" height="48"><div><h1>One Nest</h1></div></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+      <img src="{{ url_for('static', filename='img/jsw_infrastructure.png') }}" alt="JSW Infrastructure" style="height:34px;width:auto;display:block;">
+      <div class="brand" style="margin-bottom:0;gap:9px;"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="36" height="36"><div><h1 style="font-size:19px;">One Nest</h1></div></div>
+    </div>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}<div class="flash flash-{{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}

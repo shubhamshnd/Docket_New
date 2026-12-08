@@ -1,7 +1,7 @@
 """Site-scoped external applications launch deck and per-user/per-department access grants."""
 from datetime import datetime
 import re
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from core.db import db
 
@@ -29,6 +29,7 @@ class ExternalApp(db.Model):
     name = db.Column(db.String(150), nullable=False)
     url = db.Column(db.String(500), default="", nullable=False)
     color = db.Column(db.String(20), default="#38bdf8", nullable=False)
+    icon_file = db.Column(db.String(255), default="", nullable=False)
     sort_order = db.Column(db.Integer, default=0, nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
@@ -75,13 +76,18 @@ class ExternalAppGrant(db.Model):
 
 
 def ensure_other_apps_ready():
-    """Ensure other_apps tables exist when running against an existing database."""
+    """Ensure other_apps tables and columns exist when running against an existing database."""
     try:
         insp = inspect(db.engine)
         if not insp.has_table("sites"):
             return
         if not insp.has_table(ExternalApp.__tablename__) or not insp.has_table(ExternalAppGrant.__tablename__):
             db.create_all(tables=[ExternalApp.__table__, ExternalAppGrant.__table__])
+            return
+        cols = {c["name"] for c in insp.get_columns(ExternalApp.__tablename__)}
+        if "icon_file" not in cols:
+            db.session.execute(text(f"ALTER TABLE {ExternalApp.__tablename__} ADD COLUMN icon_file VARCHAR(255) NOT NULL DEFAULT ''"))
+            db.session.commit()
     except Exception:
         db.session.rollback()
 

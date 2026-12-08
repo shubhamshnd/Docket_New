@@ -129,13 +129,14 @@ def test_per_user_access_ticking_via_config_and_employee_edit(app):
     })
     assert res_save.status_code == 302
 
-    # Pranay now sees ONLY Port Bird directly on Home (with unique SVG logo) and in /apps/other_apps/
+    # Pranay now sees ONLY Port Bird directly on Home (with official PortBird PNG logo) and in /apps/other_apps/
     pranay_home_after = as_user(c, "4070156").get("/").get_data(as_text=True)
     assert "Port Bird" in pranay_home_after
     assert "https://dpplportbird.jsw.in/login" in pranay_home_after
+    assert "portbird.png" in pranay_home_after
     assert "Gate Pass" not in pranay_home_after
     assert "Canteen Management" not in pranay_home_after
-    assert "<svg viewBox=\"0 0 120 120\"" in pranay_home_after
+    assert c.get("/static/img/portbird.png").status_code == 200
 
     deck_html = as_user(c, "4070156").get("/apps/other_apps/").get_data(as_text=True)
     assert "Port Bird" in deck_html
@@ -214,3 +215,108 @@ def test_config_update_url_sanitization_and_department_grant(app):
     assert "DPPL Aarogyam" in emp_deck
     assert "http://172.21.25.30/aarogyam" in emp_deck
     assert "Port Bird" not in emp_deck
+
+
+def test_admin_upload_and_clear_app_icon(app):
+    """Admin can upload an icon when creating or updating an app, and it renders on Home and Other Applications."""
+    import io
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+    site_jgd = Site.query.filter_by(code="5110").one()
+    c = app.test_client()
+
+    # 1. Create app on Jaigarh with uploaded PNG icon
+    res_add = as_user(c, "admin", site_jgd.id).post(
+        "/admin/apps/other_apps?tab=apps",
+        data={
+            "action": "create",
+            "code": "WP",
+            "name": "Weighbridge Portal",
+            "url": "http://10.10.10.50/wb",
+            "color": "#0ea5e9",
+            "sort_order": "1",
+            "icon_file": (io.BytesIO(png_bytes), "wb_logo.png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert res_add.status_code == 302
+    wb = ExternalApp.query.filter_by(site_id=site_jgd.id, name="Weighbridge Portal").one()
+    assert wb.icon_file.endswith("_wb_logo.png")
+
+    # Reflected on Home screen and /apps/other_apps/ for admin & permitted employee
+    home_html = as_user(c, "admin", site_jgd.id).get("/").get_data(as_text=True)
+    expected_src = f"/apps/other_apps/icon/{wb.icon_file}"
+    assert expected_src in home_html
+    assert "http://10.10.10.50/wb" in home_html
+
+    deck_html = as_user(c, "admin", site_jgd.id).get("/apps/other_apps/").get_data(as_text=True)
+    assert expected_src in deck_html
+
+    # Icon URL is accessible to regular employees too
+    as_user(c, "admin", site_jgd.id).post("/admin/apps/other_apps?tab=emp_access", data={
+        "action": "save_emp",
+        "employee_id": "1007",
+        "app_ids": [str(wb.id)],
+    })
+    emp_home = as_user(c, "1007", site_jgd.id).get("/").get_data(as_text=True)
+    assert expected_src in emp_home
+    icon_res = as_user(c, "1007", site_jgd.id).get(expected_src)
+    assert icon_res.status_code == 200
+    assert icon_res.data == png_bytes
+
+    # 2. Reject invalid file extension cleanly
+    res_bad = as_user(c, "admin", site_jgd.id).post(
+        "/admin/apps/other_apps?tab=apps",
+        data={
+            "action": "update",
+            "app_id": str(wb.id),
+            "code": "WP",
+            "name": "Weighbridge Portal",
+            "url": "http://10.10.10.50/wb",
+            "color": "#0ea5e9",
+            "sort_order": "1",
+            "is_active": "1",
+            "icon_file": (io.BytesIO(b"bad"), "malware.exe"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert "Unsupported icon format" in res_bad.get_data(as_text=True)
+    db.session.refresh(wb)
+    assert wb.icon_file.endswith("_wb_logo.png")
+
+    # 3. Replace icon then clear uploaded icon
+    as_user(c, "admin", site_jgd.id).post(
+        "/admin/apps/other_apps?tab=apps",
+        data={
+            "action": "update",
+            "app_id": str(wb.id),
+            "code": "WP",
+            "name": "Weighbridge Portal",
+            "url": "http://10.10.10.50/wb",
+            "color": "#0ea5e9",
+            "sort_order": "1",
+            "is_active": "1",
+            "icon_file": (io.BytesIO(png_bytes), "wb_v2.png"),
+        },
+        content_type="multipart/form-data",
+    )
+    db.session.refresh(wb)
+    assert wb.icon_file.endswith("_wb_v2.png")
+
+    as_user(c, "admin", site_jgd.id).post(
+        "/admin/apps/other_apps?tab=apps",
+        data={
+            "action": "update",
+            "app_id": str(wb.id),
+            "code": "WP",
+            "name": "Weighbridge Portal",
+            "url": "http://10.10.10.50/wb",
+            "color": "#0ea5e9",
+            "sort_order": "1",
+            "is_active": "1",
+            "clear_icon": "1",
+        },
+    )
+    db.session.refresh(wb)
+    assert wb.icon_file == ""
+

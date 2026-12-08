@@ -1177,8 +1177,17 @@ def test_datetime_picker_assets_served(app):
     """Custom datetime-local picker CSS & JS (commit + auto-close on minute click) are served cleanly."""
     c = app.test_client()
     form_html = as_user(c, "1007").get("/apps/guest_house/requests/new").get_data(as_text=True)
-    assert "app.css?v=20261203_1" in form_html
+    assert "app.css?v=20261208_2" in form_html
     assert "app.js?v=20261203_1" in form_html
+    assert "jsw_infrastructure.png" in form_html
+    assert form_html.index("jsw_infrastructure.png") < form_html.index("<span>One Nest</span>")
+
+    login_html = app.test_client().get("/login").get_data(as_text=True)
+    assert "jsw_infrastructure.png" in login_html
+
+    logo_res = c.get("/static/img/jsw_infrastructure.png")
+    assert logo_res.status_code == 200
+    assert logo_res.data[:8] == b"\x89PNG\r\n\x1a\n"
 
     css_res = c.get("/static/css/app.css")
     assert css_res.status_code == 200
@@ -1426,6 +1435,72 @@ def test_requirement_visibility_checkboxes(app):
     assert req_dhr.need_guest_house is True
     assert req_dhr.need_hotel is False
     assert req_dhr.need_food is False
+
+
+def test_arrange_round_trip_and_no_stay_dropdown(app):
+    """Arrange form includes 'Round trip' in Trip dropdown and hides stay dropdown only when GH and Hotel are both No."""
+    c = app.test_client()
+
+    # Case 1: Both Guest house = No and Hotel = No (Vehicle-only request)
+    res = submit(as_user(c, "1007"), guests=1, need_guest_house="0", need_hotel="0",
+                 need_vehicle="1", vehicle_note="Round trip pickup", need_food="0", need_ticket="0")
+    assert res.status_code == 302
+    req = latest()
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req.id)
+    req = latest()
+    assert req.status == "approved"
+
+    arr_html = as_user(c, "1004").get(f"/apps/guest_house/requests/{req.id}/arrange").get_data(as_text=True)
+    assert "<option >Round trip</option>" in arr_html or ">Round trip</option>" in arr_html
+    gst = req.guests[0]
+    p = f"g{gst.id}_"
+    assert f'<select name="{p}stay_type"' not in arr_html
+    assert "Not required" in arr_html
+    assert f'<select name="{p}room_id"' not in arr_html
+    assert f'<select name="{p}hotel_id"' not in arr_html
+
+    # Save arrangement with Round trip hired vehicle
+    res_save = as_user(c, "1004").post(f"/apps/guest_house/requests/{req.id}/arrange", data={
+        "action": "finalize",
+        "food_arrangement": "",
+        "ticket_arrangement": "",
+        "desk_remarks": "Vehicle only",
+        p + "arrival": gst.arrival.strftime("%Y-%m-%dT%H:%M"),
+        p + "departure": gst.departure.strftime("%Y-%m-%dT%H:%M"),
+        p + "stay_type": "none",
+        p + "remarks": "",
+        "t_type": ["Round trip"],
+        "t_pickup": ["Plant"],
+        "t_drop": ["Station"],
+        "t_start": [gst.arrival.strftime("%Y-%m-%dT%H:%M")],
+        "t_end": [gst.departure.strftime("%Y-%m-%dT%H:%M")],
+        "t_source": ["hired"],
+        "t_vehicle": [""],
+        "t_vendor": ["ABC Travels"],
+        "t_hired_no": ["MH08XY9999"],
+        "t_hired_type": ["Innova"],
+        "t_driver": ["Ramesh"],
+        "t_driver_phone": ["9876543210"],
+        "t_cost": ["1500"],
+        "t_remarks": [""],
+    })
+    assert res_save.status_code == 302
+    req = latest()
+    assert req.status == "arranged_pending"
+    assert req.guests[0].stay_type == "none"
+    assert req.trips[0].trip_type == "Round trip"
+
+    # Case 2: When Guest house OR Hotel is Yes, stay dropdown IS displayed
+    res2 = submit(as_user(c, "1007"), guests=1, need_guest_house="1", need_hotel="0",
+                  need_vehicle="0", need_food="0", need_ticket="0")
+    assert res2.status_code == 302
+    req2 = latest()
+    for approver in ("1006", "1005", "1003"):
+        decide(as_user(c, approver), req2.id)
+    arr_html2 = as_user(c, "1004").get(f"/apps/guest_house/requests/{req2.id}/arrange").get_data(as_text=True)
+    assert f'<select name="g{req2.guests[0].id}_stay_type"' in arr_html2
+
 
 
 

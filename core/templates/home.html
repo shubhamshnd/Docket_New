@@ -28,14 +28,21 @@
     </a>
   {% endfor %}
   {% for ext in ext_apps %}
+    {% set tile_icon %}
+      {% if ext.icon_file %}
+        <img src="{{ url_for('other_apps.app_icon', filename=ext.icon_file) }}" alt="{{ ext.name }}" style="width:120px;height:120px;object-fit:contain;border-radius:12px;position:relative;z-index:1;display:block;">
+      {% else %}
+        {{ external_app_icon(ext.name, ext.code, ext.color) }}
+      {% endif %}
+    {% endset %}
     {% if ext.launch_url %}
     <a class="tile" href="{{ ext.launch_url }}" target="_blank" rel="noopener noreferrer" title="{{ ext.display_url }}" data-name="{{ (ext.name ~ ' ' ~ ext.display_url)|lower }}">
-      <div class="tile-wrap"><div class="tile-box">{{ external_app_icon(ext.name, ext.code, ext.color) }}</div></div>
+      <div class="tile-wrap"><div class="tile-box">{{ tile_icon }}</div></div>
       {{ ext.name }}
     </a>
     {% else %}
     <span class="tile tile-off" title="URL not configured yet" data-name="{{ ext.name|lower }}">
-      <div class="tile-wrap"><div class="tile-box">{{ external_app_icon(ext.name, ext.code, ext.color) }}</div></div>
+      <div class="tile-wrap"><div class="tile-box">{{ tile_icon }}</div></div>
       {{ ext.name }}
     </span>
     {% endif %}
