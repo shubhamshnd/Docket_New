@@ -391,3 +391,36 @@ def test_vgp_12_month_quota_flow(app):
         follow_redirects=True,
     )
     assert "Maximum personal gatepass limit reached (2/2 in the last 12 months)" in res_block.get_data(as_text=True)
+
+
+def test_vgp_employee_access_tab_and_enforcement(app):
+    c = app.test_client()
+    jgd = Site.query.filter_by(code="5110").one()
+    dhr = Site.query.filter_by(code="5130").one()
+
+    # 1. Employee Access tab renders for Vehicle Gatepass
+    tab_html = as_user(c, "admin", jgd.id).get("/admin/apps/vehicle_gatepass?tab=emp_access").get_data(as_text=True)
+    assert "Employee Access for Vehicle Gatepass" in tab_html
+    assert "Restrict to Selected Employees / Depts" in tab_html
+
+    # 2. Switch to Restricted mode and allow ONLY VGP_U1 on site 5110
+    res_restrict = as_user(c, "admin", jgd.id).post(
+        "/admin/apps/vehicle_gatepass?tab=emp_access",
+        data={"action": "restrict_to_selected"},
+    )
+    assert res_restrict.status_code == 302
+
+    res_save = as_user(c, "admin", jgd.id).post(
+        "/admin/apps/vehicle_gatepass?tab=emp_access",
+        data={"action": "save_emp_access", "emp_ids": ["VGP_U1"]},
+    )
+    assert res_save.status_code == 302
+
+    # VGP_U1 has access; VGP_U2 is blocked (hidden on home + 403 on request page)
+    assert "Vehicle Gatepass" in as_user(c, "VGP_U1", jgd.id).get("/").get_data(as_text=True)
+    assert as_user(c, "VGP_U1", jgd.id).get("/apps/vehicle_gatepass/request").status_code == 200
+    assert "Vehicle Gatepass" not in as_user(c, "VGP_U2", jgd.id).get("/").get_data(as_text=True)
+    assert as_user(c, "VGP_U2", jgd.id).get("/apps/vehicle_gatepass/request").status_code == 403
+
+    # Site 5130 (Dharamtar) remains unaffected
+    assert as_user(c, "VGP_DHR", dhr.id).get("/apps/vehicle_gatepass/request").status_code == 200
