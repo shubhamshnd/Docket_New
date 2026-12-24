@@ -6,6 +6,7 @@ import io
 import re
 import uuid
 from datetime import date, datetime, time, timedelta
+from html import escape
 from pathlib import Path
 
 from flask import (
@@ -310,56 +311,92 @@ def user_requests(emp):
     )
 
 
-def _notify_desk_allocation_needed(req, title=None):
-    """Notify Admin Desk in-app and via email with full request info and NO external link."""
-    desk_targets = _desk_recipients(req.site_id)
-    if not desk_targets:
-        return
+def _build_request_summary_email(req, greeting, intro_plain, intro_html, status_text, closing_plain, closing_html):
+    """Build consistent plain-text and HTML table email payloads for vehicle requisitions."""
     ret_str = (
         f"Yes ({req.return_at:%d %b %Y %I:%M %p})"
         if req.return_required and req.return_at
         else ("Yes" if req.return_required else "No")
-    )
-    plain = (
-        f"Dear Administration Desk,\n\n"
-        f"Vehicle Requisition {req.req_no} ({req.request_type}) is waiting for allocation in Admin Desk.\n\n"
-        f"Requisition No.: {req.req_no}\n"
-        f"Request Type: {req.request_type} ({req.cost_account})\n"
-        f"Requestor: {req.requestor_name} ({req.employee_code} · {req.department or '-'})\n"
-        f"Contact No.: {req.contact_no or '-'}\n"
-        f"Purpose: {req.purpose}\n"
-        f"Travel Date & Time: {req.travel_date:%d %b %Y} · {req.reporting_time:%I:%M %p}\n"
-        f"Pickup Location: {req.pickup_location}\n"
-        f"Destination: {req.destination}\n"
-        f"Return Required: {ret_str}\n"
-        f"Passengers: {req.passenger_count}" + (f" ({req.passenger_names})" if req.passenger_names else "") + "\n"
-        f"Status: Waiting for allocation in Admin Desk.\n"
     )
     rows = [
         ("Requisition No.", req.req_no),
         ("Request Type", f"{req.request_type} ({req.cost_account})"),
         ("Requestor", f"{req.requestor_name} ({req.employee_code} · {req.department or '-'})"),
         ("Contact No.", req.contact_no or "-"),
-        ("Purpose", req.purpose),
+        ("Purpose", req.purpose or "-"),
         ("Travel Date & Time", f"{req.travel_date:%d %b %Y} · {req.reporting_time:%I:%M %p}"),
         ("Pickup Location", req.pickup_location),
         ("Destination", req.destination),
         ("Return Required", ret_str),
         ("Passengers", f"{req.passenger_count}" + (f" ({req.passenger_names})" if req.passenger_names else "")),
-        ("Status", "Waiting for allocation in Admin Desk"),
+        ("Status", status_text),
     ]
+    plain = (
+        f"{greeting}\n\n"
+        f"{intro_plain}\n\n"
+        + "\n".join(f"{k}: {v}" for k, v in rows)
+        + (f"\n\n{closing_plain}\n" if closing_plain else "\n")
+    )
     rows_html = "".join(
-        f'<tr><td style="border:1px solid #cbd5e1;padding:7px 12px;background:#f8fafc;font-weight:600;width:32%">{k}</td>'
-        f'<td style="border:1px solid #cbd5e1;padding:7px 12px">{v}</td></tr>'
+        f'<tr><td style="border:1px solid #cbd5e1;padding:7px 12px;background:#f8fafc;font-weight:600;width:32%">{escape(str(k))}</td>'
+        f'<td style="border:1px solid #cbd5e1;padding:7px 12px">{escape(str(v))}</td></tr>'
         for k, v in rows
     )
-    desk_html = (
+    html_body = (
         '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;max-width:600px">'
-        '<p style="margin:0 0 10px">Dear Administration Desk,</p>'
-        f'<p style="margin:0 0 14px">Vehicle Requisition <b>{req.req_no}</b> is <b>waiting for allocation in Admin Desk</b>.</p>'
+        f'<p style="margin:0 0 10px">{escape(greeting)}</p>'
+        f'<p style="margin:0 0 14px">{intro_html}</p>'
         f'<table style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">{rows_html}</table>'
-        '<p style="margin:14px 0 0;color:#475569;font-size:12.5px">Please open One Nest → Vehicle Requisition → Admin Desk to allocate the vehicle.</p>'
-        '</div>'
+        + (f'<p style="margin:14px 0 0;color:#475569;font-size:12.5px">{closing_html}</p>' if closing_html else "")
+        + "</div>"
+    )
+    return plain, html_body
+
+
+def _notify_requestor_submitted(req, editing=False):
+    """Send confirmation email and in-app update to the requestor when a vehicle requisition is raised."""
+    if not req.applicant:
+        return
+    action_word = "resubmitted" if editing else "submitted"
+    if req.status == "approved":
+        status_text = "Sent to Admin Desk (waiting for vehicle allocation)"
+        next_step = "Your request has been forwarded to the Administration Desk for vehicle allocation."
+    else:
+        status_text = "Pending approval"
+        next_step = "You will be notified once it is approved and the vehicle is allocated by Administration Desk."
+    plain, html_body = _build_request_summary_email(
+        req,
+        greeting=f"Dear {req.applicant.name},",
+        intro_plain=f"Your vehicle requisition {req.req_no} has been {action_word} successfully.",
+        intro_html=f"Your vehicle requisition <b>{escape(req.req_no)}</b> has been {action_word} successfully.",
+        status_text=status_text,
+        closing_plain=next_step,
+        closing_html=escape(next_step),
+    )
+    notify(
+        [req.applicant], CODE, req.id,
+        title=f"Vehicle Requisition {req.req_no} {action_word}",
+        url=url_for("vehicle_req.request_view", req_id=req.id),
+        body=plain,
+        kind="update",
+        include_link_in_email=False,
+        html_body=html_body,
+    )
+
+
+def _notify_desk_allocation_needed(req, title=None):
+    """Notify Admin Desk in-app and via email with full request info and NO external link."""
+    desk_targets = _desk_recipients(req.site_id)
+    if not desk_targets:
+        return
+    plain, desk_html = _build_request_summary_email(
+        req,
+        greeting="Dear Administration Desk,",
+        intro_plain=f"Vehicle Requisition {req.req_no} ({req.request_type}) is waiting for allocation in Admin Desk.",
+        intro_html=f"Vehicle Requisition <b>{escape(req.req_no)}</b> is <b>waiting for allocation in Admin Desk</b>.",
+        status_text="Waiting for allocation in Admin Desk",
+        closing_plain="",
+        closing_html="Please open One Nest → Vehicle Requisition → Admin Desk to allocate the vehicle.",
     )
     notify(
         desk_targets, CODE, req.id,
@@ -1482,6 +1519,7 @@ def _form(req_id):
                         body=f"{rec.applicant.name} ({rec.request_type}) requested a vehicle for {rec.travel_date:%d %b %Y} ({rec.pickup_location} -> {rec.destination}).",
                         include_link_in_email=False,
                     )
+        _notify_requestor_submitted(rec, editing=editing)
         _clear_session_draft(sid)
         db.session.commit()
         flash(f"Vehicle Requisition {rec.req_no} submitted.", "success")

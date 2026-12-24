@@ -115,6 +115,8 @@ def test_official_and_personal_keep_guest_house_org_chart_and_emails_and_ticket(
     vr = VehicleRequest.query.order_by(VehicleRequest.id.desc()).first()
     assert vr is not None and vr.req_no.startswith("VR-")
     assert vr.status == "pending"
+    req_ack_mails = [m for m in sent_emails if f"Vehicle Requisition {vr.req_no} submitted" in m["subject"]]
+    assert req_ack_mails and vr.applicant.email.lower() in req_ack_mails[0]["recipients"]
 
     # Approver candidate (1006) can open the request view; unrelated employee (1009) gets 403
     assert as_user(c, "1006").get(f"/apps/vehicle_req/requests/{vr.id}").status_code == 200
@@ -195,6 +197,8 @@ def test_official_and_personal_keep_guest_house_org_chart_and_emails_and_ticket(
     assert vr_pers.destination == "Ratnagiri Railway Station (Ratnagiri)"
     assert vr_pers.status == "approved"  # goes directly to Admin Desk, skipping approval org chart
     assert any("waiting for allocation in Admin Desk" in m["subject"] for m in sent_emails)
+    pers_ack_mails = [m for m in sent_emails if f"Vehicle Requisition {vr_pers.req_no} submitted" in m["subject"]]
+    assert pers_ack_mails and vr_pers.applicant.email.lower() in pers_ack_mails[0]["recipients"]
 
 
 def test_cross_module_person_and_vehicle_conflicts(app):
