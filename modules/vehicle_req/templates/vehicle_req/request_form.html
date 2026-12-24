@@ -386,6 +386,17 @@ const VR_LOCATIONS = [
   {% endfor %}
 ];
 
+const VR_PERSONAL_LOCATIONS = [
+  {% for loc in personal_locations|default([]) %}
+  {
+    label: {{ (loc.point_name ~ (' (' ~ loc.city ~ ')' if loc.city else ''))|tojson }},
+    point: {{ loc.point_name|tojson }},
+    type: {{ (loc.location_type or 'Domestic')|tojson }},
+    ticket_required: {{ 'true' if loc.ticket_required else 'false' }}
+  },
+  {% endfor %}
+];
+
 const VR_PURPOSES = [
   {% for p in purposes|default([]) %}
   {
@@ -416,29 +427,38 @@ function initVrCombo(wrap, listData, fallbackBadge = '') {
   const input = wrap.querySelector('input');
   const menu = wrap.querySelector('.vr-loc-menu');
   if (!input || !menu) return;
+  let activeList = Array.isArray(listData) ? listData : [];
+  wrap._vrSetList = (nextList) => {
+    activeList = Array.isArray(nextList) ? nextList : [];
+    if (!menu.hidden) render(input.value === input.defaultValue ? '' : input.value);
+  };
 
   function render(filterText) {
     const q = (filterText || '').trim().toLowerCase();
-    const matches = listData.filter(l => !q || l.label.toLowerCase().includes(q) || (l.type || '').toLowerCase().includes(q));
+    const curVal = (input.value || '').trim().toLowerCase();
+    const matches = activeList.filter(l => !q || l.label.toLowerCase().includes(q) || (l.type || '').toLowerCase().includes(q));
     if (!matches.length) {
       menu.innerHTML = q ? `<div class="vr-loc-opt" data-val="${_esc(filterText.trim())}"><span>Use "${_esc(filterText.trim())}"</span><span class="vr-loc-type">Custom</span></div>` : '';
       menu.hidden = !matches.length && !q;
       return;
     }
-    menu.innerHTML = matches.map(l => `
-      <div class="vr-loc-opt" data-val="${_esc(l.label)}">
+    menu.innerHTML = matches.map(l => {
+      const isSelected = Boolean(curVal && l.label.toLowerCase() === curVal);
+      return `
+      <div class="vr-loc-opt" data-val="${_esc(l.label)}" style="${isSelected ? 'background:#eff6ff;font-weight:600;' : ''}">
         <span>${_esc(l.label)}</span>
         <span style="display:inline-flex;gap:4px;align-items:center">
           ${l.ticket_required ? '<span class="vr-loc-type" style="background:#fef3c7;color:#92400e">Ticket Req.</span>' : ''}
           ${(l.type || fallbackBadge) ? `<span class="vr-loc-type">${_esc(l.type || fallbackBadge)}</span>` : ''}
         </span>
       </div>
-    `).join('');
+    `;
+    }).join('');
     menu.hidden = false;
   }
 
   input.addEventListener('focus', () => render(''));
-  input.addEventListener('click', () => render(input.value === input.defaultValue ? '' : input.value));
+  input.addEventListener('click', () => render(''));
   input.addEventListener('input', () => {
     render(input.value);
     if (input.id === 'pickup_location') syncReturnDropFromPickup();
@@ -462,6 +482,7 @@ function initVrCombo(wrap, listData, fallbackBadge = '') {
     if (input.id === 'pickup_location') syncReturnDropFromPickup();
     if (input.id === 'return_destination') onReturnDestManualEdit();
     updateTicketRequired();
+    saveVrClientDraft();
   });
   document.addEventListener('pointerdown', (e) => {
     if (!wrap.contains(e.target)) menu.hidden = true;
@@ -470,19 +491,20 @@ function initVrCombo(wrap, listData, fallbackBadge = '') {
 
 function updateTicketRequired() {
   const tripKind = document.querySelector('input[name="trip_kind"]:checked')?.value || "Single Trip";
-  const useRtMaster = (tripKind === "Round Trip" && HAS_RT_DEST_MASTER);
-  const locIds = useRtMaster
-    ? ["pickup_location", "round_trip_destination"]
-    : (tripKind === "Return"
+  const isPersonal = Boolean(document.querySelector('input[name="request_type"][value="Personal"]')?.checked);
+  let ticketNeeded = false;
+  if (tripKind !== "Round Trip") {
+    const locIds = (tripKind === "Return")
       ? ["pickup_location", "destination", "return_pickup_location", "return_destination"]
-      : ["pickup_location", "destination"]);
-  const selectedVals = locIds
-    .map(id => (document.getElementById(id)?.value || "").trim().toLowerCase())
-    .filter(Boolean);
-  const allLocs = VR_LOCATIONS.concat(useRtMaster ? VR_RT_LOCATIONS : []);
-  const ticketNeeded = selectedVals.some(val =>
-    allLocs.some(l => l.ticket_required && (l.label.toLowerCase() === val || (l.point || "").toLowerCase() === val))
-  );
+      : ["pickup_location", "destination"];
+    const selectedVals = locIds
+      .map(id => (document.getElementById(id)?.value || "").trim().toLowerCase())
+      .filter(Boolean);
+    const activeLocs = isPersonal ? VR_PERSONAL_LOCATIONS : VR_LOCATIONS;
+    ticketNeeded = selectedVals.some(val =>
+      activeLocs.some(l => l.ticket_required && (l.label.toLowerCase() === val || (l.point || "").toLowerCase() === val))
+    );
+  }
   const wrap = document.getElementById("ticket_upload_wrap");
   const yesRadio = document.getElementById("has_ticket_yes");
   const noRadio = document.getElementById("has_ticket_no");
@@ -611,7 +633,12 @@ function toggleReqType() {
   const persWf = document.getElementById("personal_workflow_wrap");
   if (offWf) offWf.style.display = isPersonal ? "none" : "block";
   if (persWf) persWf.style.display = isPersonal ? "block" : "none";
+  const targetLocs = isPersonal ? VR_PERSONAL_LOCATIONS : VR_LOCATIONS;
+  document.querySelectorAll('[data-loc-combo]').forEach(w => {
+    if (typeof w._vrSetList === 'function') w._vrSetList(targetLocs);
+  });
   togglePersonalFor();
+  updateTicketRequired();
 }
 function togglePersonalFor() {
   const isPersonal = document.querySelector('input[name="request_type"][value="Personal"]')?.checked;

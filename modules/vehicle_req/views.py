@@ -79,6 +79,7 @@ from .models import (
     TRIP_KINDS,
     VR_ACTIVE_STATUSES,
     VR_BOOKED_STATUSES,
+    PersonalLocation,
     RoundTripDestination,
     VehicleDriverRating,
     VehiclePurpose,
@@ -150,6 +151,13 @@ def _active_locations(site_id):
     if site_id:
         q = q.filter((Location.site_id == site_id) | (Location.site_id.is_(None)))
     return q.order_by(Location.point_name).all()
+
+
+def _active_personal_locations(site_id):
+    q = PersonalLocation.query.filter_by(is_active=True)
+    if site_id:
+        q = q.filter((PersonalLocation.site_id == site_id) | (PersonalLocation.site_id.is_(None)))
+    return q.order_by(PersonalLocation.point_name).all()
 
 
 def _active_vehicles(site_id):
@@ -1031,6 +1039,7 @@ def _form(req_id):
             copy_of = src
 
     locations = _active_locations(sid)
+    personal_locations = _active_personal_locations(sid)
     purposes = _active_purposes(sid)
     rt_destinations = _active_rt_destinations(sid)
     site_rates = _site_tariff_rates(sid)
@@ -1067,7 +1076,8 @@ def _form(req_id):
     def render_form(vals=None, sync_client=False):
         return render_template(
             "vehicle_req/request_form.html",
-            req=form_data, editing=editing, copy_of=copy_of, locations=locations, purposes=purposes,
+            req=form_data, editing=editing, copy_of=copy_of, locations=locations,
+            personal_locations=personal_locations, purposes=purposes,
             chain=official_chain, personal_chain=personal_chain,
             personal_require_approval=personal_require_approval,
             active_gh_reqs=active_gh_reqs, today=date.today(),
@@ -1189,10 +1199,13 @@ def _form(req_id):
             if not return_pickup_location or not return_destination:
                 errors.append("Return Pickup Location and Return Drop Location are required for Return.")
 
-        ticket_needed = _locations_require_ticket(
-            locations, pickup_location, destination, return_pickup_location, return_destination,
-            rt_destinations=rt_destinations if trip_kind == "Round Trip" else (),
-        )
+        if trip_kind == "Round Trip":
+            ticket_needed = False
+        else:
+            active_locs_for_ticket = personal_locations if req_type == "Personal" else locations
+            ticket_needed = _locations_require_ticket(
+                active_locs_for_ticket, pickup_location, destination, return_pickup_location, return_destination,
+            )
         has_ticket_raw = (f.get("has_ticket") or "").strip()
         uploaded_ticket = request.files.get("ticket_file")
         existing_ticket = (f.get("ticket_file_existing") or (editing.ticket_file if editing else "") or "").strip()
@@ -2018,6 +2031,13 @@ def masters(kind):
     vr_masters = {
         "vehicles": VEHICLE_MASTER_SPEC,
         "locations": (loc_model, loc_title, list(loc_fields) + [
+            ("ticket_required", "Ticket Required", "bool", False),
+        ]),
+        "personal-locations": (PersonalLocation, "Personal Pickup & drop locations", [
+            ("point_name", "Point / Station / Airport", "text", True),
+            ("city", "City", "text", False),
+            ("state", "State", "text", False),
+            ("location_type", "Type", ["Domestic", "Outstation"], True),
             ("ticket_required", "Ticket Required", "bool", False),
         ]),
         "round-trip-destinations": (RoundTripDestination, "Round Trip Destinations", [

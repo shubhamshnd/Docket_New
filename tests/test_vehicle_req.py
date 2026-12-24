@@ -623,13 +623,34 @@ def test_location_ticket_required_compulsory_for_official_and_personal(app, tmp_
     assert b"%PDF-1.4 dummy ticket" in dl.data
     assert "flight_ticket.pdf" in as_user(c, "1007").get(f"/apps/vehicle_req/requests/{vr_off.id}").get_data(as_text=True)
 
-    # Personal request (using ticket-required location in Return Pickup) with has_ticket='1' without file is rejected
-    bad_pers_data = _vr_payload(
+    # Personal has its own separate Pickup & Drop locations master; add Goa Mopa Airport to personal-locations too
+    from modules.vehicle_req.models import PersonalLocation
+    assert "Personal Pickup &amp; drop locations" in as_user(c, "1004").get("/apps/vehicle_req/masters/personal-locations").get_data(as_text=True)
+    # Submitting Personal with Goa Mopa Airport before adding to personal-locations does NOT require ticket
+    no_pers_loc_res = as_user(c, "1007").post("/apps/vehicle_req/new", data=_vr_payload(
         days_ahead=7, request_type="Personal", personal_for="Self",
+        trip_kind="Return", return_date=(datetime.now() + timedelta(days=9)).strftime("%Y-%m-%d"),
+        return_time="19:00", return_pickup_location="Goa Mopa Airport",
+        return_destination="JSW Jaigarh Port", declaration_accepted="1",
+    ), follow_redirects=False)
+    assert no_pers_loc_res.status_code == 302
+
+    # Admin adds Personal location with ticket_required = Yes ("1")
+    assert as_user(c, "1004").post("/apps/vehicle_req/masters/personal-locations", data={
+        "point_name": "Ratnagiri Personal Drop",
+        "city": "Ratnagiri",
+        "location_type": "Outstation",
+        "ticket_required": "1",
+    }, follow_redirects=False).status_code == 302
+    assert PersonalLocation.query.filter_by(point_name="Ratnagiri Personal Drop").one().ticket_required is True
+
+    # Personal request (using Personal ticket-required location in Return Pickup) with has_ticket='1' without file is rejected
+    bad_pers_data = _vr_payload(
+        days_ahead=11, request_type="Personal", personal_for="Self",
         trip_kind="Return",
-        return_date=(datetime.now() + timedelta(days=9)).strftime("%Y-%m-%d"),
+        return_date=(datetime.now() + timedelta(days=13)).strftime("%Y-%m-%d"),
         return_time="19:00",
-        return_pickup_location="Goa Mopa Airport",
+        return_pickup_location="Ratnagiri Personal Drop",
         return_destination="JSW Jaigarh Port",
         declaration_accepted="1",
         has_ticket="1",
@@ -652,8 +673,8 @@ def test_location_ticket_required_compulsory_for_official_and_personal(app, tmp_
     # Selecting 'No' (has_ticket='0') succeeds without uploading a file or entering any reason
     no_ticket_data = dict(
         bad_pers_data,
-        days_ahead=10,
-        return_date=(datetime.now() + timedelta(days=12)).strftime("%Y-%m-%d"),
+        days_ahead=14,
+        return_date=(datetime.now() + timedelta(days=16)).strftime("%Y-%m-%d"),
         has_ticket="0",
     )
     ok_no_ticket = as_user(c, "1007").post("/apps/vehicle_req/new", data=no_ticket_data, follow_redirects=False)
@@ -789,14 +810,13 @@ def test_site_declaration_setting_rate_master_and_round_trip_dest_master(app):
     assert vr_dhr.return_pickup_location == "Panvel"
     assert vr_dhr.return_destination == "Dharamtar Plant"
 
-    # Ticket-required Round Trip destination asks for Travel Ticket Yes/No
+    # Round Trip never requires or asks for a travel ticket even if Round Trip destination has ticket_required=True
     rt_tkt_no = as_user(c, "DHR100").post("/apps/vehicle_req/new", data=_vr_payload(
         days_ahead=5, request_type="Official", trip_kind="Round Trip",
         return_time="19:00", pickup_location="Dharamtar Plant", round_trip_destination="Mumbai Airport",
-        has_ticket="0",
     ), follow_redirects=False)
     assert rt_tkt_no.status_code == 302
-    assert VehicleRequest.query.order_by(VehicleRequest.id.desc()).first().has_ticket is False
+    assert VehicleRequest.query.order_by(VehicleRequest.id.desc()).first().has_ticket is None
 
     # 3. Before Rate Master is configured, NO default Rs. 700 / Rs. 1400 amount appears in declaration
     jgd_unconf_html = as_user(c, "1007").get("/apps/vehicle_req/new").get_data(as_text=True)

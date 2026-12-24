@@ -99,6 +99,27 @@ class RoundTripDestination(db.Model):
         return self.name
 
 
+class PersonalLocation(db.Model):
+    """Per-site Personal Pickup & Drop locations master for Vehicle Requisition."""
+    __tablename__ = "vr_personal_locations"
+
+    id = db.Column(db.Integer, primary_key=True)
+    site_id = db.Column(db.Integer, db.ForeignKey("sites.id", ondelete="SET NULL"), index=True)
+    point_name = db.Column(db.String(150), nullable=False)
+    city = db.Column(db.String(100))
+    state = db.Column(db.String(100))
+    location_type = db.Column(db.String(50), default="Domestic", nullable=False)  # Domestic / Outstation
+    ticket_required = db.Column(db.Boolean, default=False, nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    site = db.relationship("core.models.Site")
+
+    def __str__(self):
+        parts = [self.point_name]
+        if self.city:
+            parts.append(self.city)
+        return ", ".join(parts)
+
+
 class VehicleUserRating(db.Model):
     """Per-site user reliability rating for Vehicle Requisition (drops automatically on user cancellation)."""
     __tablename__ = "vr_user_ratings"
@@ -392,6 +413,7 @@ def ensure_vr_table_ready():
             VehiclePurpose.__table__,
             VehicleRate.__table__,
             RoundTripDestination.__table__,
+            PersonalLocation.__table__,
             VehicleUserRating.__table__,
             VehicleDriverRating.__table__,
             VehicleRequest.__table__,

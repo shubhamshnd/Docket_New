@@ -13,7 +13,7 @@
 {% set heading, active = ("Masters - " ~ title), "masters" %}{% include "vehicle_req/_nav.html" %}
 
 <div class="flash flash-info" style="margin-bottom:12px">
-  Shared site masters (<b>Vehicles</b> &amp; <b>Pickup &amp; Drop Locations</b>) used by both <b>Vehicle Requisition</b> and <b>Guest Requisition</b> for {{ g.site.name if g.site else 'this site' }}.
+  Shared site masters (<b>Vehicles</b> &amp; Official <b>Pickup &amp; Drop Locations</b>) are used by both <b>Vehicle Requisition</b> and <b>Guest Requisition</b> for {{ g.site.name if g.site else 'this site' }}. <b>Personal Pickup &amp; Drop Locations</b> is used for Personal vehicle requests.
 </div>
 
 <nav class="row" style="margin-bottom:14px">
