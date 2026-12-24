@@ -608,11 +608,210 @@
 
   $$("input[type='datetime-local']").forEach(wireDateTime);
 
+  // Custom time picker for <input type="time">: commits and closes when minute is clicked.
+  let tpPop = null, activeTpInput = null, tpState = null;
+
+  function parseTp(val) {
+    const m = /^(\d{2}):(\d{2})/.exec(val || "");
+    if (!m) return null;
+    const hh = +m[1], mm = +m[2];
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+    return { hh, mm };
+  }
+
+  function fmtTp(hh, mm) {
+    return `${p2(hh)}:${p2(mm)}`;
+  }
+
+  function clampTpState(inp, st) {
+    const val = fmtTp(st.hh, st.mm);
+    const minP = parseTp(inp.min);
+    if (minP && val < fmtTp(minP.hh, minP.mm)) {
+      st.hh = minP.hh; st.mm = minP.mm;
+    }
+    const maxP = parseTp(inp.max);
+    if (maxP && fmtTp(st.hh, st.mm) > fmtTp(maxP.hh, maxP.mm)) {
+      st.hh = maxP.hh; st.mm = maxP.mm;
+    }
+  }
+
+  function commitTp(inp, st) {
+    inp.value = fmtTp(st.hh, st.mm);
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function ensureTpPop() {
+    if (tpPop) return tpPop;
+    tpPop = document.createElement("div");
+    tpPop.className = "dtp-pop dtp-pop-time";
+    tpPop.setAttribute("role", "dialog");
+    tpPop.setAttribute("aria-label", "Time picker");
+    tpPop.hidden = true;
+    tpPop.innerHTML =
+      `<div class="dtp-time" style="height:220px">` +
+        `<div class="dtp-col" data-tp-hours><div class="dtp-col-hdr">Hr</div></div>` +
+        `<div class="dtp-col" data-tp-mins><div class="dtp-col-hdr">Min</div></div>` +
+      `</div>` +
+      `<div class="dtp-foot">` +
+        `<button type="button" data-tp-clear>Clear</button>` +
+        `<div style="display:flex;gap:4px"><button type="button" data-tp-now>Now</button><button type="button" data-tp-done>Done</button></div>` +
+      `</div>`;
+    document.body.appendChild(tpPop);
+
+    const hoursCol = $("[data-tp-hours]", tpPop);
+    for (let h = 0; h < 24; h++) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "dtp-opt"; b.dataset.tpHour = h; b.textContent = p2(h);
+      hoursCol.appendChild(b);
+    }
+    const minsCol = $("[data-tp-mins]", tpPop);
+    for (let m = 0; m < 60; m++) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "dtp-opt"; b.dataset.tpMin = m; b.textContent = p2(m);
+      minsCol.appendChild(b);
+    }
+
+    $("[data-tp-clear]", tpPop).addEventListener("click", () => {
+      if (activeTpInput) {
+        activeTpInput.value = "";
+        activeTpInput.dispatchEvent(new Event("input", { bubbles: true }));
+        activeTpInput.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      closeTp();
+    });
+    $("[data-tp-now]", tpPop).addEventListener("click", () => {
+      if (!activeTpInput || !tpState) return;
+      const now = new Date();
+      tpState.hh = now.getHours();
+      tpState.mm = now.getMinutes();
+      clampTpState(activeTpInput, tpState);
+      commitTp(activeTpInput, tpState);
+      renderTp(true);
+    });
+    $("[data-tp-done]", tpPop).addEventListener("click", () => {
+      if (activeTpInput && tpState) commitTp(activeTpInput, tpState);
+      closeTp();
+    });
+
+    tpPop.addEventListener("click", e => {
+      if (!activeTpInput || !tpState) return;
+      const hrBtn = e.target.closest("[data-tp-hour]");
+      if (hrBtn && !hrBtn.disabled) {
+        tpState.hh = +hrBtn.dataset.tpHour;
+        clampTpState(activeTpInput, tpState);
+        commitTp(activeTpInput, tpState);
+        renderTp(false);
+        return;
+      }
+      const minBtn = e.target.closest("[data-tp-min]");
+      if (minBtn && !minBtn.disabled) {
+        tpState.mm = +minBtn.dataset.tpMin;
+        clampTpState(activeTpInput, tpState);
+        commitTp(activeTpInput, tpState);
+        closeTp();
+      }
+    });
+    return tpPop;
+  }
+
+  function renderTp(scrollTime) {
+    if (!tpPop || !tpState || !activeTpInput) return;
+    const minP = parseTp(activeTpInput.min);
+    const maxP = parseTp(activeTpInput.max);
+    const hoursCol = $("[data-tp-hours]", tpPop);
+    const minsCol = $("[data-tp-mins]", tpPop);
+    $$("[data-tp-hour]", hoursCol).forEach(b => {
+      const h = +b.dataset.tpHour;
+      b.classList.toggle("on", h === tpState.hh);
+      const dis = (minP && h < minP.hh) || (maxP && h > maxP.hh);
+      b.disabled = !!dis;
+    });
+    $$("[data-tp-min]", minsCol).forEach(b => {
+      const m = +b.dataset.tpMin;
+      b.classList.toggle("on", m === tpState.mm);
+      const dis = (minP && tpState.hh === minP.hh && m < minP.mm) || (maxP && tpState.hh === maxP.hh && m > maxP.mm);
+      b.disabled = !!dis;
+    });
+    if (scrollTime) {
+      const hOn = $(".dtp-opt.on", hoursCol);
+      const mOn = $(".dtp-opt.on", minsCol);
+      if (hOn) hoursCol.scrollTop = Math.max(0, hOn.offsetTop - hoursCol.clientHeight / 2 + hOn.offsetHeight / 2);
+      if (mOn) minsCol.scrollTop = Math.max(0, mOn.offsetTop - minsCol.clientHeight / 2 + mOn.offsetHeight / 2);
+    }
+  }
+
+  function positionTp(inp) {
+    if (!tpPop) return;
+    const rect = inp.getBoundingClientRect();
+    const popW = tpPop.offsetWidth || 120;
+    const popH = tpPop.offsetHeight || 256;
+    let top = rect.bottom + 4;
+    if (top + popH > window.innerHeight - 8) top = Math.max(8, rect.top - popH - 4);
+    let left = rect.left;
+    if (left + popW > window.innerWidth - 8) left = Math.max(8, window.innerWidth - popW - 8);
+    tpPop.style.top = `${top}px`;
+    tpPop.style.left = `${left}px`;
+  }
+
+  function openTp(inp) {
+    if (inp.readOnly || inp.disabled) return;
+    if (activeTpInput === inp && tpPop && !tpPop.hidden) { closeTp(); return; }
+    closeDtp();
+    ensureTpPop();
+    activeTpInput = inp;
+    const parsed = parseTp(inp.value);
+    const minP = parseTp(inp.min);
+    const now = new Date();
+    const base = parsed || minP || { hh: now.getHours(), mm: now.getMinutes() };
+    tpState = { hh: base.hh, mm: base.mm };
+    clampTpState(inp, tpState);
+    tpPop.hidden = false;
+    renderTp(true);
+    positionTp(inp);
+  }
+
+  function closeTp() {
+    if (tpPop) tpPop.hidden = true;
+    activeTpInput = null;
+    tpState = null;
+  }
+
+  function wireTime(inp) {
+    if (!inp || inp.dataset.tpWired || inp.readOnly || inp.disabled) return;
+    if (inp.closest(".dtp-wrap")) { inp.dataset.tpWired = 1; return; }
+    inp.dataset.tpWired = 1;
+    const wrap = document.createElement("span");
+    wrap.className = "dtp-wrap";
+    if (inp.style.marginTop) { wrap.style.marginTop = inp.style.marginTop; inp.style.marginTop = ""; }
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "dtp-btn";
+    btn.dataset.tpBtn = "1";
+    btn.tabIndex = -1;
+    btn.setAttribute("aria-label", "Choose time");
+    btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
+    wrap.appendChild(btn);
+  }
+
+  $$("input[type='time']").forEach(wireTime);
+
   document.addEventListener("click", e => {
+    const tpBtn = e.target.closest("[data-tp-btn]");
+    if (tpBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const inp = tpBtn.closest(".dtp-wrap")?.querySelector("input[type='time']");
+      if (inp) openTp(inp);
+      return;
+    }
     const btn = e.target.closest(".dtp-btn");
     if (btn) {
       e.preventDefault();
       e.stopPropagation();
+      closeTp();
       const inp = btn.closest(".dtp-wrap")?.querySelector("input[type='datetime-local']");
       if (inp) openDtp(inp);
       return;
@@ -620,11 +819,20 @@
     if (dtpPop && !dtpPop.hidden && !e.target.closest(".dtp-pop")) {
       closeDtp();
     }
+    if (tpPop && !tpPop.hidden && !e.target.closest(".dtp-pop")) {
+      closeTp();
+    }
   });
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && dtpPop && !dtpPop.hidden) closeDtp();
+    if (e.key === "Escape") {
+      if (dtpPop && !dtpPop.hidden) closeDtp();
+      if (tpPop && !tpPop.hidden) closeTp();
+    }
   });
-  window.addEventListener("resize", () => { if (activeDtpInput && dtpPop && !dtpPop.hidden) positionDtp(activeDtpInput); });
+  window.addEventListener("resize", () => {
+    if (activeDtpInput && dtpPop && !dtpPop.hidden) positionDtp(activeDtpInput);
+    if (activeTpInput && tpPop && !tpPop.hidden) positionTp(activeTpInput);
+  });
 
   if (typeof MutationObserver !== "undefined" && document.body) {
     new MutationObserver(muts => {
@@ -632,7 +840,11 @@
         m.addedNodes.forEach(n => {
           if (n.nodeType !== 1) return;
           if (n.matches && n.matches("input[type='datetime-local']")) wireDateTime(n);
-          else if (n.querySelectorAll) $$("input[type='datetime-local']", n).forEach(wireDateTime);
+          else if (n.matches && n.matches("input[type='time']")) wireTime(n);
+          else if (n.querySelectorAll) {
+            $$("input[type='datetime-local']", n).forEach(wireDateTime);
+            $$("input[type='time']", n).forEach(wireTime);
+          }
         });
       }
     }).observe(document.body, { childList: true, subtree: true });

@@ -127,12 +127,8 @@
     <h2>2. Travel Details</h2>
     <div class="grid g2">
       <div class="field" id="purpose_field_wrap" style="grid-column:span 2;display:{{ 'none' if chosen_type == 'Personal' else 'block' }}"><label class="req" for="purpose">Purpose of Travel</label>
-        <div class="vr-loc-combo" data-purpose-combo>
-          <input type="text" id="purpose" name="purpose" autocomplete="off" {{ 'required' if chosen_type != 'Personal' }}
-                 value="{{ '' if chosen_type == 'Personal' else (fv.get('purpose') or '') }}" placeholder="Select or type purpose of travel">
-          <span class="vr-loc-arrow" aria-hidden="true">▾</span>
-          <div class="vr-loc-menu" hidden></div>
-        </div>
+        <input type="text" id="purpose" name="purpose" {{ 'required' if chosen_type != 'Personal' }}
+               value="{{ '' if chosen_type == 'Personal' else (fv.get('purpose') or '') }}" placeholder="Enter purpose of travel">
       </div>
       <div class="field"><label class="req" for="travel_date">Date of Travel</label>
         <input type="date" id="travel_date" name="travel_date" required value="{{ fv.get('travel_date') or '' }}"></div>
@@ -173,9 +169,9 @@
 
         {% set transit_val = fv.get('transit_details') or '' %}
         <div class="field" id="onward_transit_wrap" style="grid-column:span 2;display:{{ 'none' if is_round_trip else 'block' }}">
-          <label for="transit_details">Bus / Train / Car / Flight Details <span class="muted small">(optional)</span></label>
-          <input type="text" id="transit_details" name="transit_details" value="{{ transit_val }}"
-                 placeholder="e.g. Train No. 10111 Konkan Kanya Exp, Bus details, Flight AI-101, or Car details">
+          <label id="transit_label" class="{{ 'req' if ret_diff_date else '' }}" for="transit_details">Bus / Train / Car / Flight Details / Remarks (if any) <span id="transit_opt_hint" class="muted small" style="display:{{ 'none' if ret_diff_date else 'inline' }}">(optional)</span></label>
+          <input type="text" id="transit_details" name="transit_details" value="{{ transit_val }}" {{ 'required' if ret_diff_date else '' }}
+                 placeholder="e.g. Train No. 10111 Konkan Kanya Exp, Bus details, Flight AI-101, Car details, or Remarks (if any)">
         </div>
 
         {% set existing_ticket_val = fv.get('ticket_file_existing') or '' %}
@@ -245,9 +241,9 @@
           </div>
           {% set ret_transit_val = fv.get('return_transit_details') or '' %}
           <div class="field" style="grid-column:span 2">
-            <label for="return_transit_details">Return Bus / Train / Car / Flight Details <span class="muted small">(optional)</span></label>
-            <input type="text" id="return_transit_details" name="return_transit_details" value="{{ ret_transit_val }}"
-                   placeholder="e.g. Return train / bus / flight number or car details">
+            <label id="return_transit_label" class="{{ 'req' if ret_diff_date else '' }}" for="return_transit_details">Return Bus / Train / Car / Flight Details / Remarks (if any) <span id="return_transit_opt_hint" class="muted small" style="display:{{ 'none' if ret_diff_date else 'inline' }}">(optional)</span></label>
+            <input type="text" id="return_transit_details" name="return_transit_details" value="{{ ret_transit_val }}" {{ 'required' if ret_diff_date else '' }}
+                   placeholder="e.g. Return train / bus / flight number, car details, or Remarks (if any)">
           </div>
         </div>
       </div>
@@ -397,15 +393,6 @@ const VR_PERSONAL_LOCATIONS = [
   {% endfor %}
 ];
 
-const VR_PURPOSES = [
-  {% for p in purposes|default([]) %}
-  {
-    label: {{ p.name|tojson }},
-    type: {{ (p.description or '')|tojson }}
-  },
-  {% endfor %}
-];
-
 const HAS_RT_DEST_MASTER = {{ 'true' if rt_destinations|default([])|length > 0 else 'false' }};
 const VR_RT_LOCATIONS = [
   {% for rd in rt_destinations|default([]) %}
@@ -542,7 +529,6 @@ function syncReturnDropFromPickup() {
 }
 
 document.querySelectorAll('[data-loc-combo]').forEach(w => initVrCombo(w, VR_LOCATIONS));
-document.querySelectorAll('[data-purpose-combo]').forEach(w => initVrCombo(w, VR_PURPOSES));
 updateTicketRequired();
 
 const VR_IS_FRESH_NEW = {{ 'true' if (not editing and not copy_of and request.method != 'POST') else 'false' }};
@@ -694,6 +680,18 @@ function toggleReturn() {
     const el = document.getElementById(id);
     if (el) el.required = isDiffDate;
   }
+  const tInp = document.getElementById("transit_details");
+  const tLbl = document.getElementById("transit_label");
+  const tHint = document.getElementById("transit_opt_hint");
+  if (tInp) tInp.required = isDiffDate;
+  if (tLbl) tLbl.classList.toggle("req", isDiffDate);
+  if (tHint) tHint.style.display = isDiffDate ? "none" : "inline";
+  const rtInp = document.getElementById("return_transit_details");
+  const rtLbl = document.getElementById("return_transit_label");
+  const rtHint = document.getElementById("return_transit_opt_hint");
+  if (rtInp) rtInp.required = isDiffDate;
+  if (rtLbl) rtLbl.classList.toggle("req", isDiffDate);
+  if (rtHint) rtHint.style.display = isDiffDate ? "none" : "inline";
   syncReturnDropFromPickup();
   const tdate = document.getElementById("travel_date");
   const sameDisp = document.getElementById("return_same_date_display");

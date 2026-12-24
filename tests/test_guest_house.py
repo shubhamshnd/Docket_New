@@ -1177,8 +1177,8 @@ def test_datetime_picker_assets_served(app):
     """Custom datetime-local picker CSS & JS (commit + auto-close on minute click) are served cleanly."""
     c = app.test_client()
     form_html = as_user(c, "1007").get("/apps/guest_house/requests/new").get_data(as_text=True)
-    assert "app.css?v=20261222_1" in form_html
-    assert "app.js?v=20261219_1" in form_html
+    assert "app.css?v=20261224_1" in form_html
+    assert "app.js?v=20261224_1" in form_html
     assert "jsw_infrastructure.png" in form_html
     assert form_html.index("jsw_infrastructure.png") < form_html.index("<span>One Nest</span>")
 
@@ -1892,6 +1892,119 @@ def test_long_stay_over_5_days_copy_controls(app):
         "_renderOptionalTimeRow",
     ):
         assert snippet in html
+
+
+def test_visit_purpose_other_enables_and_requires_remark(app):
+    c = as_user(app.test_client(), "1005")
+    form_html = c.get("/apps/guest_house/requests/new").get_data(as_text=True)
+    assert 'id="visit_purpose_remark_field" style="display:none"' in form_html
+    assert 'id="visit_purpose_remark"' in form_html
+    assert "syncVisitOtherRemark" in form_html
+
+    bad = submit(c, guests=1, visit_type="Other", purpose="")
+    assert "Remark is required when Purpose Type is Other." in bad.get_data(as_text=True)
+
+    ok = submit(c, guests=1, visit_type="Other", purpose="Special Statutory Inspection")
+    assert ok.status_code == 302
+    req = GuestRequest.query.order_by(GuestRequest.id.desc()).first()
+    assert req.visit_type == "Other"
+    assert req.purpose == "Special Statutory Inspection"
+
+    view_html = c.get(f"/apps/guest_house/requests/{req.id}").get_data(as_text=True)
+    assert "Special Statutory Inspection" in view_html
+
+
+def test_arrange_prefills_vehicle_datetime_and_allocates_food_location_and_vehicle(app):
+    import json
+    from modules.guest_house.models import FoodLocation
+
+    with app.app_context():
+        if not FoodLocation.query.filter_by(name="Executive Dining Hall").first():
+            db.session.add(FoodLocation(name="Executive Dining Hall", category="Canteen", site_id=1, is_active=True))
+            db.session.commit()
+        room_101 = Room.query.filter_by(room_no="101").first()
+        veh = Vehicle.query.filter_by(is_active=True).first()
+        assert room_101 is not None and veh is not None
+
+    arr_dt = datetime.now().replace(minute=0, second=0, microsecond=0) + timedelta(days=4)
+    day_key = arr_dt.strftime("%Y-%m-%d")
+    stale_key = (arr_dt - timedelta(days=3)).strftime("%Y-%m-%d")
+    vehicle_state = {
+        f"0_{stale_key}": {
+            "fd": True,
+            "p": True,
+            "pl": "Old Edited Date Location",
+            "d": True,
+            "dl": "Old Edited Date Location",
+        },
+        f"0_{day_key}": {
+            "fd": False,
+            "p": True,
+            "pl": "Ratnagiri Railway Station",
+            "pt": "08:30",
+            "d": True,
+            "dl": "Jaigarh Plant Gate",
+            "dt": "18:45",
+        },
+    }
+    v_note = f"Daily Vehicle Schedule:\nGuest 1 (Guest 1):\n  • Day 1: Pickup, Drop\n<!--VEHICLE_DATA:{json.dumps(vehicle_state)}-->"
+
+    emp = as_user(app.test_client(), "1005")
+    res = submit(emp, guests=1, start=4, end=6, need_vehicle="1", vehicle_note=v_note, need_food="1", food_note="Veg lunch")
+    assert res.status_code == 302
+    req = GuestRequest.query.order_by(GuestRequest.id.desc()).first()
+    for approver_id in ("1004", "1003", "1002", "1001"):
+        decide(as_user(app.test_client(), approver_id), req.id, "approve")
+    assert req.status == "approved"
+
+    desk = as_user(app.test_client(), "1004")
+    arrange_html = desk.get(f"/apps/guest_house/requests/{req.id}/arrange").get_data(as_text=True)
+    assert "Old Edited Date Location" not in arrange_html
+    assert f"{stale_key}T08:00" not in arrange_html
+    assert f"{day_key}T08:30" in arrange_html
+    assert f"{day_key}T18:45" in arrange_html
+    assert "Ratnagiri Railway Station" in arrange_html
+    assert "Jaigarh Plant Gate" in arrange_html
+    assert "Executive Dining Hall" in arrange_html
+
+    # Desk allocates just the food location + company vehicle with prefilled start/end/route
+    gst = req.guests[0]
+    p = f"g{gst.id}_"
+    post_res = desk.post(
+        f"/apps/guest_house/requests/{req.id}/arrange",
+        data={
+            "action": "finalize",
+            "food_location": "Arranged at Executive Dining Hall (Canteen)",
+            "food_arrangement": "",
+            "ticket_arrangement": "",
+            "desk_remarks": "",
+            p + "arrival": gst.arrival.strftime("%Y-%m-%dT%H:%M"),
+            p + "departure": gst.departure.strftime("%Y-%m-%dT%H:%M"),
+            p + "stay_type": "guest_house",
+            p + "room_id": str(room_101.id),
+            p + "remarks": "",
+            "t_type": ["Pickup & drop"],
+            "t_pickup": ["Ratnagiri Railway Station"],
+            "t_drop": ["Jaigarh Plant Gate"],
+            "t_start": [f"{day_key}T08:30"],
+            "t_end": [f"{day_key}T18:45"],
+            "t_source": ["company"],
+            "t_vehicle": [str(veh.id)],
+            "t_vendor": [""],
+            "t_hired_no": [""],
+            "t_hired_type": [""],
+            "t_driver": [""],
+            "t_driver_phone": [""],
+            "t_cost": [""],
+            "t_remarks": ["Guest: Guest 1"],
+        },
+    )
+    assert post_res.status_code == 302
+    assert req.food_arrangement == "Arranged at Executive Dining Hall (Canteen)"
+    assert len(req.trips) == 1
+    assert req.trips[0].start.strftime("%Y-%m-%dT%H:%M") == f"{day_key}T08:30"
+    assert req.trips[0].end.strftime("%Y-%m-%dT%H:%M") == f"{day_key}T18:45"
+    assert req.trips[0].vehicle_id == veh.id
 
 
 

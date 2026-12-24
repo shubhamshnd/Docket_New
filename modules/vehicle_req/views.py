@@ -1040,7 +1040,6 @@ def _form(req_id):
 
     locations = _active_locations(sid)
     personal_locations = _active_personal_locations(sid)
-    purposes = _active_purposes(sid)
     rt_destinations = _active_rt_destinations(sid)
     site_rates = _site_tariff_rates(sid)
     personal_require_approval = bool(get_setting(CODE, "personal_require_approval", site_id=sid))
@@ -1077,7 +1076,7 @@ def _form(req_id):
         return render_template(
             "vehicle_req/request_form.html",
             req=form_data, editing=editing, copy_of=copy_of, locations=locations,
-            personal_locations=personal_locations, purposes=purposes,
+            personal_locations=personal_locations,
             chain=official_chain, personal_chain=personal_chain,
             personal_require_approval=personal_require_approval,
             active_gh_reqs=active_gh_reqs, today=date.today(),
@@ -1198,6 +1197,10 @@ def _form(req_id):
                 errors.append("Return Date must be a different future date after Date of Travel (use Round Trip for same-day return).")
             if not return_pickup_location or not return_destination:
                 errors.append("Return Pickup Location and Return Drop Location are required for Return.")
+            if not transit_details:
+                errors.append("Bus / Train / Car / Flight Details / Remarks (if any) is required for Pickup & Drop.")
+            if not return_transit_details:
+                errors.append("Return Bus / Train / Car / Flight Details / Remarks (if any) is required for Pickup & Drop.")
 
         if trip_kind == "Round Trip":
             ticket_needed = False
@@ -2049,10 +2052,6 @@ def masters(kind):
             ("trip_type", "Trip Type", ["Single Trip", "Round Trip"], True),
             ("amount", "Amount (Rs.)", "int", True),
             ("remarks", "Remarks", "text", False),
-        ]),
-        "purposes": (VehiclePurpose, "Purpose types", [
-            ("name", "Purpose type", "text", True),
-            ("description", "Description", "text", False),
         ]),
     }
     model, title, fields = vr_masters.get(kind) or vr_masters.get(kind.replace("_", "-")) or abort(404)

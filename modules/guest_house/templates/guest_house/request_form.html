@@ -710,9 +710,16 @@
   <section class="card">
     <h2>Visit</h2>
     <div class="grid g2">
+      {% set _is_other_purpose = (req.visit_type or '').strip().lower() in ('other', 'others') %}
       <div class="field"><label class="req" for="visit_type">Purpose Type</label>
         <select id="visit_type" name="visit_type" required><option value="">Select…</option>
           {% for v in visit_types %}<option {{ 'selected' if req.visit_type == v }}>{{ v }}</option>{% endfor %}</select></div>
+      <div class="field" id="visit_purpose_remark_field" style="{{ '' if _is_other_purpose else 'display:none' }}">
+        <label for="visit_purpose_remark" id="visit_purpose_remark_label" class="{{ 'req' if _is_other_purpose else '' }}">Remark</label>
+        <input type="text" id="visit_purpose_remark" name="purpose" value="{{ req.purpose or '' }}"
+               placeholder="Specify purpose / remark…"
+               {{ 'required' if _is_other_purpose else 'disabled' }}>
+      </div>
     </div>
   </section>
 
@@ -2504,16 +2511,18 @@ if (reqForm) {
       return bits.length ? `${label} (${bits.join(" · ")})` : label;
     };
 
-    // 1. Synthesize vehicle note
+    // 1. Synthesize vehicle note (filter to active guest days so old edited dates aren't saved)
     const needVehicleYes = document.querySelector("#need_vehicle1")?.checked;
     if (needVehicleYes) {
       const schedLines = [];
+      const cleanVehicleState = {};
       guests.forEach(g => {
         const gLines = [];
         g.days.forEach(d => {
           const k = `${g.idx}_${d.key}`;
           const st = vehicleState[k];
           if (st && (st.fd || st.p || st.d)) {
+            cleanVehicleState[k] = st;
             const parts = [];
             if (st.fd) parts.push("Full day" + (st.fdl ? ` (${st.fdl})` : ""));
             if (st.p) parts.push(_fmtLocTime("Pickup", st.pl, st.pt));
@@ -2535,21 +2544,23 @@ if (reqForm) {
       if (!finalV) {
         finalV = "Vehicle required as requested.";
       }
-      finalV += `\n<!--VEHICLE_DATA:${JSON.stringify(vehicleState)}-->`;
+      finalV += `\n<!--VEHICLE_DATA:${JSON.stringify(cleanVehicleState)}-->`;
       const vNoteInput = document.getElementById("vehicle_note");
       if (vNoteInput) vNoteInput.value = finalV.trim();
     }
 
-    // 2. Synthesize food note
+    // 2. Synthesize food note (filter to active guest days so old edited dates aren't saved)
     const needFoodYes = document.querySelector("#need_food1")?.checked;
     if (needFoodYes) {
       const schedLines = [];
+      const cleanFoodState = {};
       guests.forEach(g => {
         const gLines = [];
         g.days.forEach(d => {
           const k = `${g.idx}_${d.key}`;
           const st = foodState[k];
           if (st && (st.fd || st.m || st.e || st.n)) {
+            cleanFoodState[k] = st;
             const meals = [];
             if (st.fd) meals.push("Full day" + (st.fdl ? ` (${st.fdl})` : ""));
             if (st.m) meals.push("Morning" + (st.ml ? ` (${st.ml})` : ""));
@@ -2570,7 +2581,7 @@ if (reqForm) {
       if (!finalF) {
         finalF = "Food arrangement required as requested.";
       }
-      finalF += `\n<!--FOOD_DATA:${JSON.stringify(foodState)}-->`;
+      finalF += `\n<!--FOOD_DATA:${JSON.stringify(cleanFoodState)}-->`;
       const fNoteInput = document.getElementById("food_note");
       if (fNoteInput) fNoteInput.value = finalF.trim();
     }
@@ -2748,8 +2759,46 @@ if (reqForm) {
       e.preventDefault();
       return false;
     }
+
+    // 5. Validate Remark when Purpose Type is 'Other'
+    const visitSel = document.getElementById("visit_type");
+    const visitRem = document.getElementById("visit_purpose_remark");
+    if (visitSel && ["other", "others"].includes((visitSel.value || "").trim().toLowerCase())
+        && visitRem && !visitRem.value.trim()) {
+      alert("Please enter a Remark when Purpose Type is 'Other'.");
+      visitRem.focus();
+      visitRem.scrollIntoView({ behavior: "smooth", block: "center" });
+      visitRem.style.borderColor = "#dc2626";
+      visitRem.style.boxShadow = "0 0 0 3px rgba(220, 38, 38, 0.2)";
+      e.preventDefault();
+      return false;
+    }
   });
 }
+
+function syncVisitOtherRemark() {
+  const sel = document.getElementById("visit_type");
+  const wrap = document.getElementById("visit_purpose_remark_field");
+  const inp = document.getElementById("visit_purpose_remark");
+  const lbl = document.getElementById("visit_purpose_remark_label");
+  if (!sel || !inp) return;
+  const isOther = ["other", "others"].includes((sel.value || "").trim().toLowerCase());
+  if (wrap) wrap.style.display = isOther ? "" : "none";
+  inp.disabled = !isOther;
+  inp.required = isOther;
+  if (lbl) lbl.classList.toggle("req", isOther);
+  if (!isOther) {
+    inp.style.borderColor = "";
+    inp.style.boxShadow = "";
+  }
+}
+
+document.getElementById("visit_type")?.addEventListener("change", () => {
+  syncVisitOtherRemark();
+  const inp = document.getElementById("visit_purpose_remark");
+  if (inp && !inp.disabled) inp.focus();
+});
+syncVisitOtherRemark();
 
 function onTicketTripTypeChange() {
   const isTwoWay = document.getElementById("trip_type_twoway")?.checked;

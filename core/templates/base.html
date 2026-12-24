@@ -8,7 +8,7 @@
   <title>{% block title %}One Nest{% endblock %} · One Nest</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v='20261222_1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v='20261224_1') }}">
   <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}">
 </head>
 <body>
@@ -99,7 +99,7 @@
 <main class="{% block main_class %}page{% endblock %}" id="main">
   {% block body %}<div class="wrap">{% block content %}{% endblock %}</div>{% endblock %}
 </main>
-<script src="{{ url_for('static', filename='js/app.js', v='20261219_1') }}"></script>
+<script src="{{ url_for('static', filename='js/app.js', v='20261224_1') }}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

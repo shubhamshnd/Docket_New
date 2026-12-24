@@ -3,7 +3,8 @@ import json
 import re
 import csv
 import io
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 
 from pathlib import Path
 from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
@@ -489,6 +490,8 @@ def _read_form_fields(req):
 
     if not req.visit_type:
         errors.append("Choose the visit type.")
+    if (req.visit_type or "").strip().lower() in ("other", "others") and not req.purpose:
+        errors.append("Remark is required when Purpose Type is Other.")
     if req.need_guest_house and req.need_hotel and not req.other_note:
         errors.append("Both guest house and hotel are requested - explain the split in 'Remark'.")
     if req.need_ticket:
@@ -1783,6 +1786,198 @@ def _arrange_page(req):
         return _render_arrange(req)
 
 
+def _parse_hhmm(hhmm):
+    s = (hhmm or "").strip()
+    m = re.match(r"^(\d{1,2}):(\d{2})$", s)
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return time(hh, mm)
+    return None
+
+
+def _resolve_day_date(dkey, guest, first_arrival):
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", dkey or ""):
+        try:
+            return datetime.strptime(dkey, "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    m = re.match(r"^day_(\d+)$", dkey or "")
+    base_dt = (guest.arrival if guest and guest.arrival else first_arrival)
+    if m and base_dt:
+        return base_dt.date() + timedelta(days=int(m.group(1)) - 1)
+    return base_dt.date() if base_dt else None
+
+
+def _combine_trip_dt(day_date, hhmm, fallback_dt, default_hour=9):
+    t_obj = _parse_hhmm(hhmm)
+    if day_date and t_obj is not None:
+        return datetime.combine(day_date, t_obj)
+    if day_date and fallback_dt and fallback_dt.date() == day_date:
+        return fallback_dt
+    if day_date:
+        return datetime(day_date.year, day_date.month, day_date.day, default_hour, 0)
+    return fallback_dt
+
+
+def _prefill_trips_from_request(req):
+    if not req.need_vehicle or req.trips:
+        return []
+    raw = req.vehicle_note or ""
+    m = re.search(r"<!--VEHICLE_DATA:(.*?)-->", raw, flags=re.S)
+    v_data = {}
+    if m:
+        try:
+            parsed = json.loads(m.group(1))
+            if isinstance(parsed, dict):
+                v_data = parsed
+        except Exception:
+            v_data = {}
+
+    trips = []
+    dedup = {}
+    guests = list(req.guests)
+    first_arr = req.first_arrival
+
+    def _sort_key(item):
+        key = item[0]
+        parts = key.split("_", 1)
+        g_i = int(parts[0]) if parts[0].isdigit() else 999
+        d_k = parts[1] if len(parts) > 1 else ""
+        return (d_k, g_i)
+
+    # Track whether a guest has explicit YYYY-MM-DD entries within stay dates so stale/placeholder keys are skipped.
+    guests_with_dated_keys = set()
+    for key, st in v_data.items():
+        if not isinstance(st, dict) or not (st.get("fd") or st.get("p") or st.get("d")):
+            continue
+        parts = key.split("_", 1)
+        if not parts[0].isdigit():
+            continue
+        g_idx = int(parts[0])
+        d_key = parts[1] if len(parts) > 1 else ""
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", d_key) and 0 <= g_idx < len(guests):
+            guest = guests[g_idx]
+            day_date = _resolve_day_date(d_key, guest, first_arr)
+            g_arr = guest.arrival or first_arr
+            g_dep = guest.departure or req.last_departure
+            if day_date and g_arr and g_dep and g_arr.date() <= day_date <= g_dep.date():
+                guests_with_dated_keys.add(g_idx)
+
+    for key, st in sorted(v_data.items(), key=_sort_key):
+        if not isinstance(st, dict):
+            continue
+        fd = bool(st.get("fd"))
+        p = bool(st.get("p"))
+        d = bool(st.get("d"))
+        if not (fd or p or d):
+            continue
+        parts = key.split("_", 1)
+        g_idx = int(parts[0]) if parts[0].isdigit() else -1
+        d_key = parts[1] if len(parts) > 1 else ""
+        if guests and not (0 <= g_idx < len(guests)):
+            continue
+        guest = guests[g_idx] if 0 <= g_idx < len(guests) else (guests[0] if guests else None)
+        g_arr = guest.arrival if (guest and guest.arrival) else req.first_arrival
+        g_dep = guest.departure if (guest and guest.departure) else req.last_departure
+        if d_key.startswith("day_") and g_idx in guests_with_dated_keys:
+            continue
+        day_date = _resolve_day_date(d_key, guest, first_arr)
+        if day_date and g_arr and g_dep and not (g_arr.date() <= day_date <= g_dep.date()):
+            continue
+
+        pl = (st.get("pl") or "").strip()
+        dl = (st.get("dl") or "").strip()
+        fdl = (st.get("fdl") or "").strip()
+        pt = (st.get("pt") or "").strip()
+        dt_val = (st.get("dt") or "").strip()
+
+        if fd:
+            trip_type = "Local" if not (pl and dl) else "Pickup & drop"
+            pickup = pl or fdl
+            drop = dl or fdl
+            start = _combine_trip_dt(day_date, pt, g_arr, default_hour=8)
+            dep_fallback = g_dep if (g_dep and day_date and g_dep.date() == day_date and g_dep > start) else None
+            end = _combine_trip_dt(day_date, dt_val, dep_fallback, default_hour=20)
+            if start and (not end or end <= start):
+                end = start + timedelta(hours=4)
+        elif p and d:
+            trip_type = "Pickup & drop"
+            pickup = pl
+            drop = dl
+            start = _combine_trip_dt(day_date, pt, g_arr, default_hour=9)
+            dep_fallback = g_dep if (g_dep and day_date and g_dep.date() == day_date and g_dep > start) else None
+            end = _combine_trip_dt(day_date, dt_val, dep_fallback, default_hour=18)
+            if start and (not end or end <= start):
+                end = start + timedelta(hours=1)
+        elif p:
+            trip_type = "Pickup"
+            pickup = pl
+            drop = dl
+            start = _combine_trip_dt(day_date, pt, g_arr, default_hour=9)
+            end = (start + timedelta(hours=1)) if start else None
+        else:
+            trip_type = "Drop"
+            pickup = pl
+            drop = dl
+            start = _combine_trip_dt(day_date, dt_val, g_dep, default_hour=17)
+            end = (start + timedelta(hours=1)) if start else None
+
+        sig = (trip_type, pickup, drop, start, end)
+        g_name = guest.name if guest else ""
+        if sig in dedup:
+            if g_name and g_name not in dedup[sig]["guests"]:
+                dedup[sig]["guests"].append(g_name)
+        else:
+            rec = {
+                "trip_type": trip_type,
+                "pickup": pickup,
+                "drop": drop,
+                "start": start,
+                "end": end,
+                "source": "company",
+                "vehicle_id": None,
+                "vendor": "",
+                "hired_vehicle_no": "",
+                "hired_vehicle_type": "",
+                "driver_name": "",
+                "driver_phone": "",
+                "cost": "",
+                "guests": [g_name] if g_name else [],
+            }
+            dedup[sig] = rec
+            trips.append(rec)
+
+    if trips:
+        return [
+            SimpleNamespace(
+                **{k: v for k, v in rec.items() if k != "guests"},
+                remarks=(f"Guest: {', '.join(rec['guests'])}" if rec["guests"] else ""),
+            )
+            for rec in trips
+        ]
+
+    if first_arr:
+        return [SimpleNamespace(
+            trip_type="Pickup",
+            pickup="",
+            drop="",
+            start=first_arr,
+            end=first_arr + timedelta(hours=1),
+            source="company",
+            vehicle_id=None,
+            vendor="",
+            hired_vehicle_no="",
+            hired_vehicle_type="",
+            driver_name="",
+            driver_phone="",
+            cost="",
+            remarks="",
+        )]
+    return []
+
+
 def _render_arrange(req):
     target_site_id = req.site_id or g.get("site_id")
     r_query = Room.query.join(GuestHouse).filter(Room.is_active, GuestHouse.is_active)
@@ -1798,7 +1993,9 @@ def _render_arrange(req):
     if target_site_id:
         v_query = v_query.filter((Vehicle.site_id == target_site_id) | (Vehicle.site_id.is_(None)))
     vehicles = v_query.order_by(Vehicle.reg_no).all()
+    trips_list = list(req.trips) if req.trips else _prefill_trips_from_request(req)
     return render_template("guest_house/arrange.html", req=req, rooms=rooms, busy=busy, vehicles=vehicles,
+                           trips_list=trips_list,
                            hotels=Hotel.query.filter_by(is_active=True).order_by(Hotel.name).all(),
                            stay_types=STAY_TYPES, trip_types=TRIP_TYPES, expenses_by=get_expenses_by(),
                            locations=get_locations(), food_locations=get_food_locations(),
@@ -1837,7 +2034,7 @@ def _merge_ticket_files(existing, pending_raw_list, removed_set):
 def _read_arrangement_fields(req):
     f = request.form
     errors = []
-    req.food_arrangement = f.get("food_arrangement", "").strip()
+    req.food_arrangement = f.get("food_arrangement", "").strip() or f.get("food_location", "").strip()
 
     prev_arr_data = dict(req.ticket_arr_data)
     remove_onward = set(f.getlist("remove_onward_file"))

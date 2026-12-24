@@ -292,9 +292,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue-2);
 
 /* ---------- custom datetime-local picker ---------- */
 .dtp-wrap{position:relative;display:inline-flex;align-items:center;width:100%}
-.dtp-wrap>input[type="datetime-local"]{width:100%;padding-right:26px !important;box-sizing:border-box}
-.guests-table td .dtp-wrap>input[type="datetime-local"]{padding-right:22px !important}
-.dtp-wrap>input[type="datetime-local"]::-webkit-calendar-picker-indicator{display:none !important;-webkit-appearance:none !important}
+.dtp-wrap>input[type="datetime-local"],
+.dtp-wrap>input[type="time"]{width:100%;padding-right:26px !important;box-sizing:border-box}
+.guests-table td .dtp-wrap>input[type="datetime-local"],
+.guests-table td .dtp-wrap>input[type="time"]{padding-right:22px !important}
+.dtp-wrap>input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+.dtp-wrap>input[type="time"]::-webkit-calendar-picker-indicator{display:none !important;-webkit-appearance:none !important}
 .dtp-btn{
   position:absolute;right:4px;top:50%;transform:translateY(-50%);
   width:20px;height:20px;padding:0;border:0;border-radius:4px;background:transparent;
@@ -307,6 +310,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue-2);
   font-size:12.5px;color:#0f172a;user-select:none;overflow:hidden;
 }
 .dtp-pop[hidden]{display:none !important}
+.dtp-pop.dtp-pop-time{flex-direction:column}
+.dtp-pop.dtp-pop-time .dtp-foot{margin-top:0;padding:6px 8px}
 .dtp-cal{padding:10px 10px 8px;width:228px;border-right:1px solid #e2e8f0}
 .dtp-head{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:8px}
 .dtp-ym{display:flex;align-items:center;gap:4px}

@@ -293,12 +293,11 @@ def test_vehicle_req_pages_and_admin_config_render(app):
     assert as_user(c, "1004").post("/apps/vehicle_req/masters/vehicles", data={
         "reg_no": "MH08ZZ9999", "model": "Bolero", "vehicle_type": "SUV", "seats": "7", "ownership": "Company",
     }).status_code == 302
-    assert as_user(c, "1004").post("/apps/vehicle_req/masters/purposes", data={
-        "name": "Safety Audit Travel", "description": "Plant audit movement",
-    }).status_code == 302
+    # Purpose types master is removed from Vehicle Requisition; Purpose of Travel is a direct text input
+    assert as_user(c, "1004").get("/apps/vehicle_req/masters/purposes").status_code == 404
     new_html = as_user(c, "1007").get("/apps/vehicle_req/new").get_data(as_text=True)
     assert "Jaigarh Jetty" in new_html
-    assert "Safety Audit Travel" in new_html
+    assert 'placeholder="Enter purpose of travel"' in new_html
     assert "MH08ZZ9999" in as_user(c, "1004").get("/apps/guest_house/masters/vehicles").get_data(as_text=True)
 
 
@@ -390,19 +389,14 @@ def test_superadmin_site_module_checkboxes_and_per_site_purposes(app):
     assert "Vehicle Requisition" not in dhr_home
     assert as_user(app.test_client(), "DHR100").get("/apps/vehicle_req/new", follow_redirects=False).status_code == 302
 
-    # Per-site Purpose of Travel (vehicle_req) and Purpose of Visit (guest_house) are completely independent per site
+    # Guest Requisition Visit Purposes stay isolated per site, while Vehicle Requisition Purpose is free text
     assert c_admin.post(f"/switch-site/{jnpa_id}").status_code == 302
-    assert c_admin.post("/apps/vehicle_req/masters/purposes", data={"name": "JNPA Berth Inspection", "description": "JNPA only"}).status_code == 302
     assert c_admin.post("/apps/guest_house/masters/visit-purposes", data={"name": "JNPA Customs Audit", "description": "JNPA only"}).status_code == 302
 
-    jnpa_vr = as_user(app.test_client(), "JNPA200").get("/apps/vehicle_req/new").get_data(as_text=True)
     jnpa_gh = as_user(app.test_client(), "JNPA200").get("/apps/guest_house/requests/new").get_data(as_text=True)
-    assert "JNPA Berth Inspection" in jnpa_vr
     assert "JNPA Customs Audit" in jnpa_gh
 
-    jgd_vr = as_user(app.test_client(), "1007").get("/apps/vehicle_req/new").get_data(as_text=True)
     jgd_gh = as_user(app.test_client(), "1007").get("/apps/guest_house/requests/new").get_data(as_text=True)
-    assert "JNPA Berth Inspection" not in jgd_vr
     assert "JNPA Customs Audit" not in jgd_gh
 
     # Also disabling Guest Requisition for JNPA hides & blocks Guest Requisition for JNPA
@@ -506,13 +500,12 @@ def test_personal_self_and_family_without_purpose_or_tariff_dropdown(app):
     assert bad_urg.status_code == 200
     assert "emergency override is not available for Personal use" in bad_urg.get_data(as_text=True)
 
-    # Personal -> Someone Else & Return (different date): requires name & contact no., return fields, and keeps optional transit details
+    # Personal -> Someone Else & Return (different date): requires name & contact no., return fields, and transit/remarks details
     same_date = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d")
     diff_date = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
     fam_missing = _vr_payload(
         days_ahead=5, request_type="Personal", personal_for="Someone Else",
         trip_kind="Return", return_date=same_date, return_time="18:00",
-        transit_details="Train 10111 Konkan Kanya Exp",
         declaration_accepted="1",
     )
     fam_missing.pop("purpose", None)
@@ -523,6 +516,8 @@ def test_personal_self_and_family_without_purpose_or_tariff_dropdown(app):
     assert "Contact number is required." in bad_html
     assert "Return Date must be a different future date" in bad_html
     assert "Return Pickup Location and Return Drop Location are required" in bad_html
+    assert "Bus / Train / Car / Flight Details / Remarks (if any) is required for Pickup &amp; Drop." in bad_html
+    assert "Return Bus / Train / Car / Flight Details / Remarks (if any) is required for Pickup &amp; Drop." in bad_html
 
     # Personal -> Someone Else & Return succeeds with name/contact, return pickup/drop & transit details (Rs. 1400)
     fam_ok = dict(
@@ -532,6 +527,7 @@ def test_personal_self_and_family_without_purpose_or_tariff_dropdown(app):
         return_date=diff_date,
         return_pickup_location="Ratnagiri Railway Station",
         return_destination="JSW Jaigarh Port",
+        transit_details="Train 10111 Konkan Kanya Exp",
         return_transit_details="Train 10112 Konkan Kanya Exp",
     )
     assert as_user(c, "1007").post("/apps/vehicle_req/new", data=fam_ok, follow_redirects=False).status_code == 302
@@ -631,7 +627,9 @@ def test_location_ticket_required_compulsory_for_official_and_personal(app, tmp_
         days_ahead=7, request_type="Personal", personal_for="Self",
         trip_kind="Return", return_date=(datetime.now() + timedelta(days=9)).strftime("%Y-%m-%d"),
         return_time="19:00", return_pickup_location="Goa Mopa Airport",
-        return_destination="JSW Jaigarh Port", declaration_accepted="1",
+        return_destination="JSW Jaigarh Port",
+        transit_details="Flight 6E-101", return_transit_details="Flight 6E-102",
+        declaration_accepted="1",
     ), follow_redirects=False)
     assert no_pers_loc_res.status_code == 302
 
@@ -652,6 +650,8 @@ def test_location_ticket_required_compulsory_for_official_and_personal(app, tmp_
         return_time="19:00",
         return_pickup_location="Ratnagiri Personal Drop",
         return_destination="JSW Jaigarh Port",
+        transit_details="Flight 6E-101",
+        return_transit_details="Flight 6E-102",
         declaration_accepted="1",
         has_ticket="1",
     )

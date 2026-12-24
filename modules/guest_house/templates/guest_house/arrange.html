@@ -120,7 +120,7 @@
     <p class="help" style="margin-top:-6px;white-space:pre-line">Asked: {{ yn(req.need_vehicle) }}{% if req.clean_vehicle_note %} - “{{ req.clean_vehicle_note }}”{% endif %}. If no company vehicle is free for the slot, switch the trip to <b>Hired</b> and enter the vendor details.</p>
     <div class="tbl-wrap"><table class="tbl compact">
       <thead><tr><th>#</th><th>Trip</th><th>Start / end</th><th>Vehicle</th><th>Driver</th><th>Cost / remarks</th><th></th></tr></thead>
-      <tbody data-rows>{% for t in req.trips %}{{ trip_row(t) }}{% endfor %}</tbody>
+      <tbody data-rows>{% for t in (trips_list if trips_list is defined else req.trips) %}{{ trip_row(t) }}{% endfor %}</tbody>
     </table></div>
     <template>{{ trip_row({}) }}</template>
   </section>
@@ -147,13 +147,14 @@
     <div class="field"><label for="food_arrangement">Food arrangement</label>
       <div class="help" style="margin:-2px 0 4px;white-space:pre-line">Asked: {{ yn(req.need_food) }}{% if req.clean_food_note %} - “{{ req.clean_food_note }}”{% endif %}</div>
       <div style="margin-bottom:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-        <select id="quick_food_loc" style="font-size:12px;padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1" onchange="if(this.value){const fa=document.getElementById('food_arrangement');fa.value=(fa.value?fa.value+'\n':'')+this.value;this.value='';fa.focus();}">
+        <select id="quick_food_loc" name="food_location" style="font-size:12px;padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1" onchange="if(this.value){const fa=document.getElementById('food_arrangement');if(!fa.value.includes(this.value)){fa.value=(fa.value?fa.value+'\n':'')+this.value;}}">
           <option value="">🍽️ Select food location master…</option>
           {% for fl in food_locations %}
-            <option value="Arranged at {{ fl.name }}{% if fl.category %} ({{ fl.category }}){% endif %}">{{ fl.name }} ({{ fl.category }})</option>
+            {% set fl_val = 'Arranged at ' ~ fl.name ~ (' (' ~ fl.category ~ ')' if fl.category else '') %}
+            <option value="{{ fl_val }}" {{ 'selected' if req.food_arrangement and fl_val in req.food_arrangement }}>{{ fl.name }}{% if fl.category %} ({{ fl.category }}){% endif %}</option>
           {% endfor %}
         </select>
-        <span class="muted" style="font-size:11px">Select to add location</span>
+        <span class="muted" style="font-size:11px">Select food location</span>
       </div>
       <textarea id="food_arrangement" name="food_arrangement" rows="3" placeholder="Dining venue, meal timings, caterer/canteen instructions…">{{ req.food_arrangement or '' }}</textarea></div>
     {% if req.is_two_way_ticket %}
