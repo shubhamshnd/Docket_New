@@ -1,9 +1,7 @@
 <div class="page-head"><div><div class="crumbs"><a href="{{ url_for('main.home') }}">Home</a> / Vehicle Requisition</div>
   <h1>{{ heading }}</h1></div>{{ caller() if caller else '' }}</div>
 <nav class="tabs">
-  {% if can(current_user, 'vehicle_req', 'desk') or can(current_user, 'vehicle_req', 'adminhead') or can(current_user, 'vehicle_req', 'reports') or can(current_user, 'vehicle_req', 'admin') %}
-    <a href="{{ url_for('vehicle_req.dashboard') }}" class="{{ 'on' if active == 'dashboard' }}">Dashboard</a>
-  {% endif %}
+  <a href="{{ url_for('vehicle_req.dashboard') }}" class="{{ 'on' if active == 'dashboard' }}">Dashboard</a>
   <a href="{{ url_for('vehicle_req.new_request') }}" class="{{ 'on' if active == 'new' }}">New request</a>
   <a href="{{ url_for('vehicle_req.my_requests') }}" class="{{ 'on' if active == 'mine' }}">My requests</a>
   <a href="{{ url_for('vehicle_req.approvals_page') }}" class="{{ 'on' if active == 'approvals' }}">Approvals</a>

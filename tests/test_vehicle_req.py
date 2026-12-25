@@ -275,16 +275,32 @@ def test_vehicle_req_pages_and_admin_config_render(app):
     """Dashboard, my-requests, approvals, desk, reports, and shared org chart admin config render cleanly."""
     c = app.test_client()
     as_user(c, "1007").post("/apps/vehicle_req/new", data=_vr_payload())
-    idx_res = as_user(c, "1007").get("/apps/vehicle_req/", follow_redirects=False)
-    assert idx_res.status_code == 302 and "/apps/vehicle_req/my-requests" in idx_res.location
-    assert as_user(c, "1007").get("/apps/vehicle_req/dashboard").status_code == 403
     for path in (
+        "/apps/vehicle_req/dashboard",
         "/apps/vehicle_req/my-requests",
         "/apps/vehicle_req/approvals",
     ):
-        page_res = as_user(c, "1007").get(path)
-        assert page_res.status_code == 200
-        assert "/apps/vehicle_req/dashboard" not in page_res.get_data(as_text=True)
+        assert as_user(c, "1007").get(path).status_code == 200
+    user_dash_html = as_user(c, "1007").get("/apps/vehicle_req/dashboard").get_data(as_text=True)
+    assert "Recent Requests" in user_dash_html
+    assert "Shared Vehicle Availability" not in user_dash_html
+    assert "Awaiting vehicle allocation" in user_dash_html
+    desk_only_dash_html = as_user(c, "1004").get("/apps/vehicle_req/dashboard").get_data(as_text=True)
+    assert "Shared Vehicle Availability" not in desk_only_dash_html
+
+    # Create an approved request by 1007 -> admin sees all awaiting allocation, non-admin 1004 sees only their own (0)
+    assert as_user(c, "1004").post("/apps/vehicle_req/masters/rates", data={"trip_type": "Single Trip", "amount": "700"}).status_code == 302
+    assert as_user(c, "1007").post("/apps/vehicle_req/new", data=_vr_payload(
+        days_ahead=6, request_type="Personal", trip_kind="Single Trip", declaration_accepted="1",
+    ), follow_redirects=False).status_code == 302
+    import re
+    def _awaiting_count(html_str):
+        m = re.search(r"Awaiting vehicle allocation</div><div class=\"v\">(\d+)</div>", html_str)
+        return int(m.group(1)) if m else -1
+    assert _awaiting_count(as_user(c, "1004").get("/apps/vehicle_req/dashboard").get_data(as_text=True)) == 0
+    assert _awaiting_count(as_user(c, "1007").get("/apps/vehicle_req/dashboard").get_data(as_text=True)) >= 1
+    assert _awaiting_count(as_user(c, "1003").get("/apps/vehicle_req/dashboard").get_data(as_text=True)) >= 1
+
     for path in (
         "/apps/vehicle_req/dashboard",
         "/apps/vehicle_req/desk",
@@ -297,7 +313,7 @@ def test_vehicle_req_pages_and_admin_config_render(app):
     ):
         assert as_user(c, "1003").get(path).status_code in (200, 302)
     dash_html = as_user(c, "1003").get("/apps/vehicle_req/dashboard").get_data(as_text=True)
-    assert "Shared Vehicle Availability" not in dash_html
+    assert "Shared Vehicle Availability" in dash_html
     assert "Recent Requests" in dash_html
     cfg_html = as_user(c, "1003").get("/admin/apps/vehicle_req?tab=approvals").get_data(as_text=True)
     assert "Guest Requisition Form" in cfg_html

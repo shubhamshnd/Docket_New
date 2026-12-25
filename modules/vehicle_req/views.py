@@ -938,16 +938,9 @@ def _combined_vehicle_grid(start_date, days_count, site_id):
 
 # ---------------------------------------------------------------- views
 @bp.get("/")
-@P("use", "desk", "adminhead", "reports", "masters", "admin")
+@P("use")
 def index():
-    if (
-        can(g.user, CODE, "desk")
-        or can(g.user, CODE, "adminhead")
-        or can(g.user, CODE, "reports")
-        or can(g.user, CODE, "admin")
-    ):
-        return redirect(url_for("vehicle_req.dashboard"))
-    return redirect(url_for("vehicle_req.my_requests"))
+    return redirect(url_for("vehicle_req.dashboard"))
 
 
 def _pending_rating_context(reqs, user):
@@ -979,26 +972,33 @@ def _pending_rating_context(reqs, user):
 
 
 @bp.get("/dashboard")
-@P("desk", "adminhead", "reports", "admin")
+@P("use")
 def dashboard():
     sid = g.get("site_id")
     q = VehicleRequest.query
     if sid:
         q = q.filter(VehicleRequest.site_id == sid)
     my_q = q.filter_by(applicant_id=g.user.employee_id)
+    is_admin_view = bool(g.user.is_superadmin or can(g.user, CODE, "admin"))
     stats = {
         "my_total": my_q.count(),
         "my_active": my_q.filter(VehicleRequest.status.in_(VR_ACTIVE_STATUSES)).count(),
         "pending_my_approval": len(approvals.pending_for(g.user, CODE, site_id=sid)),
-        "to_arrange": q.filter_by(status="approved").count(),
+        "to_arrange": (q if is_admin_view else my_q).filter_by(status="approved").count(),
     }
+    show_vehicle_availability = is_admin_view
+    if show_vehicle_availability:
+        dates, vehicle_grid = _combined_vehicle_grid(date.today(), 7, sid)
+    else:
+        dates, vehicle_grid = [], []
     all_mine_for_rate = my_q.filter(VehicleRequest.status.in_(("arranged", "completed")), VehicleRequest.rated_at.is_(None)).order_by(VehicleRequest.id.desc()).all()
     _, _, pending_rating_reqs = _pending_rating_context(all_mine_for_rate, g.user)
     recent_mine = my_q.filter(VehicleRequest.status != "draft").order_by(VehicleRequest.id.desc()).limit(6).all()
     return render_template(
         "vehicle_req/dashboard.html",
-        stats=stats, recent_mine=recent_mine,
+        stats=stats, dates=dates, vehicle_grid=vehicle_grid, recent_mine=recent_mine,
         pending_rating_reqs=pending_rating_reqs,
+        show_vehicle_availability=show_vehicle_availability,
     )
 
 
