@@ -624,6 +624,16 @@ def _save_grant(app):
                 return False
             db.session.delete(grant)
         return None
+    if f.get("unblock_all") == "1":
+        dq = AppGrant.query.filter_by(app_code=app.code, permission="deny_use")
+        if curr_site_id:
+            if g.user.is_superadmin:
+                dq = dq.filter((AppGrant.site_id == curr_site_id) | (AppGrant.site_id.is_(None)))
+            else:
+                dq = dq.filter(AppGrant.site_id == curr_site_id)
+        for gr in dq.all():
+            db.session.delete(gr)
+        return None
     perm, kind = f.get("permission"), f.get("subject_type")
     valid_perm = (perm in app.all_permissions) or (perm and perm.startswith("notify_"))
     if not valid_perm or kind not in SUBJECT_TYPES:

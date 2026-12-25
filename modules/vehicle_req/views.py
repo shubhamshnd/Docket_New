@@ -938,9 +938,16 @@ def _combined_vehicle_grid(start_date, days_count, site_id):
 
 # ---------------------------------------------------------------- views
 @bp.get("/")
-@P("use")
+@P("use", "desk", "adminhead", "reports", "masters", "admin")
 def index():
-    return redirect(url_for("vehicle_req.dashboard"))
+    if (
+        can(g.user, CODE, "desk")
+        or can(g.user, CODE, "adminhead")
+        or can(g.user, CODE, "reports")
+        or can(g.user, CODE, "admin")
+    ):
+        return redirect(url_for("vehicle_req.dashboard"))
+    return redirect(url_for("vehicle_req.my_requests"))
 
 
 def _pending_rating_context(reqs, user):
@@ -972,7 +979,7 @@ def _pending_rating_context(reqs, user):
 
 
 @bp.get("/dashboard")
-@P("use")
+@P("desk", "adminhead", "reports", "admin")
 def dashboard():
     sid = g.get("site_id")
     q = VehicleRequest.query
@@ -985,14 +992,12 @@ def dashboard():
         "pending_my_approval": len(approvals.pending_for(g.user, CODE, site_id=sid)),
         "to_arrange": q.filter_by(status="approved").count(),
     }
-    today = date.today()
-    dates, vehicle_grid = _combined_vehicle_grid(today, 7, sid)
     all_mine_for_rate = my_q.filter(VehicleRequest.status.in_(("arranged", "completed")), VehicleRequest.rated_at.is_(None)).order_by(VehicleRequest.id.desc()).all()
     _, _, pending_rating_reqs = _pending_rating_context(all_mine_for_rate, g.user)
     recent_mine = my_q.filter(VehicleRequest.status != "draft").order_by(VehicleRequest.id.desc()).limit(6).all()
     return render_template(
         "vehicle_req/dashboard.html",
-        stats=stats, dates=dates, vehicle_grid=vehicle_grid, recent_mine=recent_mine,
+        stats=stats, recent_mine=recent_mine,
         pending_rating_reqs=pending_rating_reqs,
     )
 

@@ -275,13 +275,18 @@ def test_vehicle_req_pages_and_admin_config_render(app):
     """Dashboard, my-requests, approvals, desk, reports, and shared org chart admin config render cleanly."""
     c = app.test_client()
     as_user(c, "1007").post("/apps/vehicle_req/new", data=_vr_payload())
+    idx_res = as_user(c, "1007").get("/apps/vehicle_req/", follow_redirects=False)
+    assert idx_res.status_code == 302 and "/apps/vehicle_req/my-requests" in idx_res.location
+    assert as_user(c, "1007").get("/apps/vehicle_req/dashboard").status_code == 403
     for path in (
-        "/apps/vehicle_req/dashboard",
         "/apps/vehicle_req/my-requests",
         "/apps/vehicle_req/approvals",
     ):
-        assert as_user(c, "1007").get(path).status_code == 200
+        page_res = as_user(c, "1007").get(path)
+        assert page_res.status_code == 200
+        assert "/apps/vehicle_req/dashboard" not in page_res.get_data(as_text=True)
     for path in (
+        "/apps/vehicle_req/dashboard",
         "/apps/vehicle_req/desk",
         "/apps/vehicle_req/masters",
         "/apps/vehicle_req/masters/vehicles",
@@ -291,6 +296,9 @@ def test_vehicle_req_pages_and_admin_config_render(app):
         "/admin/apps/vehicle_req?tab=approvals",
     ):
         assert as_user(c, "1003").get(path).status_code in (200, 302)
+    dash_html = as_user(c, "1003").get("/apps/vehicle_req/dashboard").get_data(as_text=True)
+    assert "Shared Vehicle Availability" not in dash_html
+    assert "Recent Requests" in dash_html
     cfg_html = as_user(c, "1003").get("/admin/apps/vehicle_req?tab=approvals").get_data(as_text=True)
     assert "Guest Requisition Form" in cfg_html
 
@@ -1297,8 +1305,6 @@ def test_requestor_can_complete_and_rate_after_trip_starts(app, monkeypatch):
     assert "Please Rate Your Ride" in my_req_html
     assert "this will help us improve" in my_req_html
     assert "Rate Now" in my_req_html
-    dash_html = as_user(c, "1007").get("/apps/vehicle_req/dashboard").get_data(as_text=True)
-    assert "Please Rate Your Ride" in dash_html
     assert Notification.query.filter_by(employee_id="1007", app_code="vehicle_req", ref_id=vr.id).filter(
         Notification.title.ilike("%rate%")
     ).count() == 1
@@ -1562,6 +1568,35 @@ def test_arrangement_email_link_already_decided_renders_cleanly(app):
     html = revisit.get_data(as_text=True)
     assert vr.req_no in html
     assert "already been" in html and "approved" in html
+
+
+def test_unblock_everyone_in_app_access(app):
+    """Unblock everyone button removes all deny_use blocks for the current site in one action."""
+    from core.models import AppGrant
+
+    c = app.test_client()
+    site_id = db.session.get(Employee, "1007").site_id
+    with app.app_context():
+        for emp_id in ("1007", "1008", "1009"):
+            db.session.add(AppGrant(
+                app_code="vehicle_req", permission="deny_use",
+                subject_type="employee", subject_value=emp_id, site_id=site_id,
+            ))
+        db.session.commit()
+
+    page_html = as_user(c, "1003").get("/admin/apps/vehicle_req?tab=access").get_data(as_text=True)
+    assert "Unblock everyone" in page_html
+    assert 'name="unblock_all"' in page_html
+
+    res = as_user(c, "1003").post(
+        "/admin/apps/vehicle_req?tab=access",
+        data={"unblock_all": "1"},
+        follow_redirects=False,
+    )
+    assert res.status_code == 302
+    assert AppGrant.query.filter_by(app_code="vehicle_req", permission="deny_use", site_id=site_id).count() == 0
+    after_html = as_user(c, "1003").get("/admin/apps/vehicle_req?tab=access").get_data(as_text=True)
+    assert "Unblock everyone" not in after_html
 
 
 

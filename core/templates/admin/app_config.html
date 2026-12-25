@@ -228,7 +228,14 @@ function toggleModEmps(checked) {
       </form>
     {% else %}<p class="muted small">Nobody yet{{ ' (super admins always have it)' if perm == 'admin' }}.</p>{% endfor %}
     {% if perm == 'use' and grants.get('deny_use') %}
-      <div class="small muted" style="margin-top:10px;font-weight:600">Blocked employees (excluded from Everyone/Dept):</div>
+      <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:8px">
+        <span class="small muted" style="font-weight:600">Blocked employees (excluded from Everyone/Dept) ({{ grants.get('deny_use')|length }}):</span>
+        <form method="post" style="margin:0" onsubmit="return confirm('Unblock all {{ grants.get('deny_use')|length }} blocked employees?');">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="unblock_all" value="1">
+          <button type="submit" class="btn btn-sm">Unblock everyone</button>
+        </form>
+      </div>
       {% for gr in grants.get('deny_use', []) %}
         <form method="post" class="row" style="justify-content:space-between;border-bottom:1px solid var(--border);padding:6px 0">
           <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="remove" value="{{ gr.id }}">

@@ -27,39 +27,6 @@
 </div>
 
 <section class="card" style="margin-top:16px">
-  <div class="card-head">
-    <h2>Shared Vehicle Availability (7 Days · Guest Requisition &amp; Vehicle Requisition)</h2>
-    <a class="btn btn-primary btn-sm" href="{{ url_for('vehicle_req.new_request') }}">+ New request</a>
-  </div>
-  <div class="tbl-wrap"><table class="tbl compact">
-    <thead><tr>
-      <th>Vehicle</th>
-      {% for d in dates %}<th style="text-align:center">{{ d.strftime('%d %b') }}<br><span class="small muted">{{ d.strftime('%a') }}</span></th>{% endfor %}
-    </tr></thead>
-    <tbody>
-    {% for row in vehicle_grid %}
-      <tr>
-        <td><b>{{ row.vehicle.reg_no }}</b><div class="small muted">{{ row.vehicle.model or row.vehicle.vehicle_type or '' }}</div></td>
-        {% for c in row.days %}
-          <td style="text-align:center;font-size:11.5px;background:{{ '#fef2f2' if c.status == 'booked' else '#f0fdf4' }}">
-            {% if c.status == 'booked' %}
-              <span class="badge b-rejected">Occupied</span>
-              {% for t in c.gh_trips %}<div class="small" title="Guest Requisition">{{ t.request.req_no }} ({{ t.start.strftime('%H:%M') }})</div>{% endfor %}
-              {% for vr in c.vr_bookings %}<div class="small" title="Vehicle Requisition">{{ vr.req_no }} ({{ vr.reporting_time.strftime('%H:%M') }})</div>{% endfor %}
-            {% else %}
-              <span class="small muted">Free</span>
-            {% endif %}
-          </td>
-        {% endfor %}
-      </tr>
-    {% else %}
-      <tr><td colspan="{{ dates|length + 1 }}" class="empty">No company vehicles registered in Vehicle Master.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
-</section>
-
-<section class="card" style="margin-top:16px">
   <div class="card-head"><h2>Recent Requests</h2><a class="btn btn-sm" href="{{ url_for('vehicle_req.my_requests') }}">View all</a></div>
   <div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>Req No</th><th>Type</th><th>Travel Date</th><th>Route</th><th>Status</th><th>Vehicle / Duty Slip</th></tr></thead>
