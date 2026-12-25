@@ -242,7 +242,7 @@ function toggleModEmps(checked) {
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="permission" value="{{ perm }}">
       <select name="subject_type" data-switch=".grant-row" style="width:130px">
         {% for k, v in subject_types.items() %}<option value="{{ k }}" {{ 'selected' if k == 'employee' }}>{{ v }}</option>{% endfor %}</select>
-      <span data-when="employee" style="flex:1"><input type="text" name="employee_id" data-emp placeholder="Name or ID"></span>
+      <span data-when="employee" style="flex:1"><input type="text" name="employee_id" data-emp placeholder="Name, ID, or email@example.com"></span>
       <span data-when="department" style="flex:1"><select name="department">{% for d in departments %}<option>{{ d }}</option>{% endfor %}</select></span>
       <span data-when="email" style="flex:1"><input type="email" name="email" placeholder="name@example.com"></span>
       <span data-when="all" style="flex:1" class="muted small">every active employee</span>

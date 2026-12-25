@@ -132,7 +132,9 @@ def test_official_and_personal_keep_guest_house_org_chart_and_emails_and_ticket(
     assert desk_mails
     assert "Waiting for allocation in Admin Desk" in desk_mails[0]["plain"]
     assert "Port inspection duty" in desk_mails[0]["plain"]
-    assert "http://" not in desk_mails[0]["plain"] and "/arrange" not in desk_mails[0]["plain"]
+    assert f"/apps/vehicle_req/requests/{vr.id}/arrange" in desk_mails[0]["plain"]
+    assert f"/apps/vehicle_req/requests/{vr.id}/arrange" in desk_mails[0]["html"]
+    assert "Allocate Vehicle" in desk_mails[0]["html"]
 
     # 2. Desk allocates vehicle from shared Vehicle Master -> Admin Head confirms -> emails Employee, Admin, Security & Vendor
     v1 = Vehicle.query.filter_by(reg_no="MH08AB1234").one()
@@ -1480,6 +1482,54 @@ def test_official_pickup_and_drop_return_journey_ticket_upload(app, tmp_path):
     tkt_html = as_user(c, "1007").get(f"/apps/vehicle_req/requests/{vr.id}/ticket").get_data(as_text=True)
     assert "Return Travel Ticket" in tkt_html
     assert "return_flight.pdf" in tkt_html
+
+
+def test_grant_non_employee_email_for_desk_and_notify(app, monkeypatch):
+    """Admins can add non-employee email IDs under desk role and they receive desk allocation emails."""
+    sent = []
+
+    def fake_send_mail(recipients, subject, plain_body="", html_body=None, **_kwargs):
+        rec_emails = [(x.email if hasattr(x, "email") else str(x)).lower() for x in (recipients or [])]
+        sent.append({"recipients": rec_emails, "subject": subject})
+        return True
+
+    import core.notify as core_notify
+    import modules.vehicle_req.views as vr_views
+    monkeypatch.setattr(core_notify, "send_mail", fake_send_mail)
+    monkeypatch.setattr(vr_views, "send_mail", fake_send_mail)
+
+    c = app.test_client()
+    # Grant via Email address option
+    res1 = as_user(c, "1003").post("/admin/apps/vehicle_req?tab=access", data={
+        "permission": "desk",
+        "subject_type": "email",
+        "email": "transport.desk@external.com",
+    }, follow_redirects=False)
+    assert res1.status_code == 302
+
+    # Grant by typing a non-employee email even when Employee option is selected
+    res2 = as_user(c, "1003").post("/admin/apps/vehicle_req?tab=access", data={
+        "permission": "desk",
+        "subject_type": "employee",
+        "employee_id": "fleet.vendor@external.com",
+    }, follow_redirects=False)
+    assert res2.status_code == 302
+
+    access_html = as_user(c, "1003").get("/admin/apps/vehicle_req?tab=access").get_data(as_text=True)
+    assert "transport.desk@external.com" in access_html
+    assert "fleet.vendor@external.com" in access_html
+
+    # Submitting a Personal request directly to desk emails those non-employee addresses
+    assert as_user(c, "1004").post("/apps/vehicle_req/masters/rates", data={"trip_type": "Single Trip", "amount": "700"}).status_code == 302
+    sent.clear()
+    as_user(c, "1007").post("/apps/vehicle_req/new", data=_vr_payload(
+        days_ahead=5, request_type="Personal", trip_kind="Single Trip", declaration_accepted="1",
+    ), follow_redirects=False)
+    desk_mails = [m for m in sent if "waiting for allocation in Admin Desk" in m["subject"]]
+    assert desk_mails
+    all_to = {em for m in desk_mails for em in m["recipients"]}
+    assert "transport.desk@external.com" in all_to
+    assert "fleet.vendor@external.com" in all_to
 
 
 

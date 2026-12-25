@@ -16,6 +16,7 @@ from flask import (
     current_app,
     flash,
     g,
+    has_request_context,
     make_response,
     redirect,
     render_template,
@@ -199,10 +200,19 @@ def _site_tariff_rates(site_id):
 
 def _desk_recipients(site_id):
     seen = {}
+    seen_emails = set()
     for perm in ("desk", "admin"):
         for p in holders(CODE, perm, site_id=site_id):
             seen[p.employee_id] = p
-    return list(seen.values())
+            if getattr(p, "email", None):
+                seen_emails.add(p.email.strip().lower())
+    targets = list(seen.values())
+    for perm in ("desk", "admin"):
+        for em in holder_emails(CODE, perm, site_id=site_id):
+            if em not in seen_emails:
+                seen_emails.add(em)
+                targets.append(em)
+    return targets
 
 
 def _admin_head_recipients(site_id):
@@ -347,7 +357,14 @@ def _build_request_summary_email(req, greeting, intro_plain, intro_html, status_
         f'<p style="margin:0 0 10px">{escape(greeting)}</p>'
         f'<p style="margin:0 0 14px">{intro_html}</p>'
         f'<table style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">{rows_html}</table>'
-        + (f'<p style="margin:14px 0 0;color:#475569;font-size:12.5px">{closing_html}</p>' if closing_html else "")
+        + (
+            (
+                closing_html
+                if closing_html.lstrip().startswith("<p")
+                else f'<p style="margin:14px 0 0;color:#475569;font-size:12.5px">{closing_html}</p>'
+            )
+            if closing_html else ""
+        )
         + "</div>"
     )
     return plain, html_body
@@ -385,23 +402,46 @@ def _notify_requestor_submitted(req, editing=False):
 
 
 def _notify_desk_allocation_needed(req, title=None):
-    """Notify Admin Desk in-app and via email with full request info and NO external link."""
+    """Notify Admin Desk in-app and via email with full request details and allocation link."""
     desk_targets = _desk_recipients(req.site_id)
     if not desk_targets:
         return
+    base_url = (
+        request.host_url
+        if has_request_context()
+        else (current_app.config.get("BASE_URL") or "http://localhost:5050")
+    ).rstrip("/")
+    arrange_path = (
+        url_for("vehicle_req.arrange", req_id=req.id, site_id=req.site_id)
+        if req.site_id
+        else url_for("vehicle_req.arrange", req_id=req.id)
+    )
+    arrange_url = f"{base_url}{arrange_path}"
+    site_obj = req.site or (req.applicant.site if req.applicant else None)
+    site_suffix = f" ({site_obj.name})" if site_obj else ""
     plain, desk_html = _build_request_summary_email(
         req,
         greeting="Dear Administration Desk,",
         intro_plain=f"Vehicle Requisition {req.req_no} ({req.request_type}) is waiting for allocation in Admin Desk.",
         intro_html=f"Vehicle Requisition <b>{escape(req.req_no)}</b> is <b>waiting for allocation in Admin Desk</b>.",
         status_text="Waiting for allocation in Admin Desk",
-        closing_plain="",
-        closing_html="Please open One Nest → Vehicle Requisition → Admin Desk to allocate the vehicle.",
+        closing_plain=(
+            f"Please proceed with the vehicle allocation in One Nest{site_suffix}:\n"
+            f"{arrange_url}"
+        ),
+        closing_html=(
+            f'<p style="margin:14px 0">Please proceed with the vehicle allocation in One Nest{escape(site_suffix)}:</p>'
+            f'<p style="margin:14px 0">'
+            f'<a href="{escape(arrange_url)}" style="display:inline-block;background:#1565c0;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:6px;font-weight:600;font-size:14px">Allocate Vehicle{escape(site_suffix)}</a>'
+            f"</p>"
+            f'<p style="margin:0 0 14px 0;font-size:12.5px;color:#475569">Direct link: <a href="{escape(arrange_url)}" style="color:#1565c0">{escape(arrange_url)}</a></p>'
+            f'<p style="margin:16px 0 0 0">Best regards,<br>Admin</p>'
+        ),
     )
     notify(
         desk_targets, CODE, req.id,
         title=title or f"{req.req_no} waiting for allocation in Admin Desk",
-        url=url_for("vehicle_req.arrange", req_id=req.id),
+        url=arrange_path,
         body=plain,
         kind="action",
         include_link_in_email=False,

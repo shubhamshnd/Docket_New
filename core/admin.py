@@ -631,6 +631,7 @@ def _save_grant(app):
     if perm == "admin" and not g.user.is_superadmin:
         flash("Only a super admin can change application admins.", "error")
         return False
+    value = ""
     if kind == "all":
         value = ""
     elif kind == "department":
@@ -641,8 +642,13 @@ def _save_grant(app):
         # Store grants against the canonical employee ID regardless of picker version.
         if "·" in value:
             value = value.split("·", 1)[0].strip()
-    elif kind == "email":
-        value = f.get("email", "").strip().lower()
+        if value and "@" in value and "." in value and not db.session.get(Employee, value):
+            kind = "email"
+            value = value.lower()
+
+    if kind == "email":
+        if not value:
+            value = f.get("email", "").strip().lower()
         bad = (not value or "@" not in value or "." not in value)
         if not bad and app.strict_email_grants:
             import re
@@ -650,8 +656,6 @@ def _save_grant(app):
         if bad:
             flash("Enter a valid email address.", "error")
             return False
-    else:
-        value = ""
 
     target_emp = db.session.get(Employee, value) if kind == "employee" else None
     if kind == "employee" and not target_emp:
