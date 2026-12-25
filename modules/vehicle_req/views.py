@@ -8,6 +8,7 @@ import uuid
 from datetime import date, datetime, time, timedelta
 from html import escape
 from pathlib import Path
+from types import SimpleNamespace
 
 from flask import (
     Blueprint,
@@ -572,26 +573,27 @@ def _send_confirmation_emails(req):
     )
     subject = f"[One Nest] Vehicle Confirmed: {req.req_no} ({req.vehicle_no})"
 
-    # 1. Employee (Requestor)
-    if req.applicant and req.applicant.email:
-        send_mail([req.applicant], subject, plain, html_body=html_body)
+    # 1. Requestor in To, with Admin Desk, Security & Vendor in CC
+    to_targets = [req.applicant] if (req.applicant and req.applicant.email) else []
+    seen_emails = {req.applicant.email.strip().lower()} if to_targets else set()
 
-    # 2. Admin Team, Security Team & Vehicle Vendor
-    team_targets = []
-    team_targets.extend(_desk_recipients(req.site_id))
-    team_targets.extend(_security_recipients(req.site_id))
+    cc_candidates = []
+    cc_candidates.extend(_desk_recipients(req.site_id))
+    cc_candidates.extend(_security_recipients(req.site_id))
     if req.vendor_email:
-        team_targets.append(req.vendor_email.strip().lower())
+        cc_candidates.append(req.vendor_email.strip().lower())
 
-    seen_emails = {req.applicant.email.lower()} if (req.applicant and req.applicant.email) else set()
-    unique_targets = []
-    for item in team_targets:
+    cc_targets = []
+    for item in cc_candidates:
         em = (item.email if hasattr(item, "email") else str(item or "")).strip().lower()
         if em and em not in seen_emails:
             seen_emails.add(em)
-            unique_targets.append(item)
-    if unique_targets:
-        send_mail(unique_targets, subject, plain, html_body=html_body)
+            cc_targets.append(item)
+
+    if to_targets:
+        send_mail(to_targets, subject, plain, cc=cc_targets or None, html_body=html_body)
+    elif cc_targets:
+        send_mail(cc_targets, subject, plain, html_body=html_body)
 
 
 def _make_feedback_token(req_id, emp_id):
@@ -2050,7 +2052,23 @@ def arrangement_email_action(token):
     view_url = f"{request.host_url.rstrip('/')}{url_for('vehicle_req.request_view', req_id=req.id)}"
 
     if req.status != "arranged_pending":
-        return render_template("approvals/email_action.html", already_decided=True, req_no=req.req_no, view_url=view_url)
+        decided_status = (
+            "approved" if req.status in ("arranged", "completed")
+            else ("returned" if req.status == "approved" else (req.status or "decided"))
+        )
+        task_stub = SimpleNamespace(
+            status=decided_status,
+            acted_by=req.arrangement_approved_by,
+            acted_at=req.arrangement_approved_at,
+            remarks="",
+        )
+        return render_template(
+            "approvals/email_action.html",
+            already_decided=True,
+            task=task_stub,
+            req_no=req.req_no,
+            view_url=view_url,
+        )
 
     if request.method == "POST":
         remarks = (request.form.get("remarks") or "").strip()

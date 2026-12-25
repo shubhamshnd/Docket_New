@@ -71,19 +71,20 @@
       </div>
 
     {% elif already_decided %}
+      {% set decided_status = task.status if (task is defined and task and task.status) else 'decided' %}
       <div class="card" style="padding:28px 24px;">
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
-          <span class="badge {{ 'b-approved' if task.status == 'approved' else 'b-rejected' }}" style="font-size:13px;padding:4px 10px;">
-            {{ task.status|title }}
+          <span class="badge {{ 'b-approved' if decided_status == 'approved' else 'b-rejected' }}" style="font-size:13px;padding:4px 10px;">
+            {{ decided_status|title }}
           </span>
           <h2 style="margin:0;">{{ req_no }}</h2>
         </div>
         <div class="flash flash-info" style="margin-bottom:18px;">
-          ℹ️ This requisition has already been <b>{{ task.status }}</b>
-          {% if task.acted_by %}by <b>{{ task.acted_by.name }}</b>{% endif %}
-          {% if task.acted_at %}on {{ task.acted_at.strftime('%d %b %Y at %H:%M') }}{% endif %}.
+          ℹ️ This requisition has already been <b>{{ decided_status }}</b>
+          {% if task is defined and task and task.acted_by %}by <b>{{ task.acted_by.name }}</b>{% endif %}
+          {% if task is defined and task and task.acted_at %}on {{ task.acted_at.strftime('%d %b %Y at %H:%M') }}{% endif %}.
         </div>
-        {% if task.remarks %}
+        {% if task is defined and task and task.remarks %}
           <p style="font-size:13.5px;color:#475569;"><b>Remarks:</b> {{ task.remarks }}</p>
         {% endif %}
         <div class="row" style="margin-top:20px;">

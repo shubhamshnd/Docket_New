@@ -98,7 +98,8 @@ def test_official_and_personal_keep_guest_house_org_chart_and_emails_and_ticket(
 
     def fake_send_mail(recipients, subject, plain_body="", html_body=None, sender=None, cc=None, attachments=None):
         rec_emails = [(x.email if hasattr(x, "email") else str(x)).lower() for x in (recipients or [])]
-        sent_emails.append({"recipients": rec_emails, "subject": subject, "plain": plain_body or "", "html": html_body or ""})
+        cc_emails = [(x.email if hasattr(x, "email") else str(x)).lower() for x in (cc or [])]
+        sent_emails.append({"recipients": rec_emails, "cc": cc_emails, "subject": subject, "plain": plain_body or "", "html": html_body or ""})
         return True
 
     import core.approvals as core_approvals
@@ -160,12 +161,13 @@ def test_official_and_personal_keep_guest_house_org_chart_and_emails_and_ticket(
     assert vr.status == "arranged"
 
     conf_emails = [m for m in sent_emails if "Vehicle Confirmed" in m["subject"]]
-    all_conf_to = {em for m in conf_emails for em in m["recipients"]}
-    assert "vikas@example.com" in all_conf_to          # Employee
-    assert "neha@example.com" in all_conf_to           # Admin desk (1004)
-    assert "rohan@example.com" in all_conf_to          # Admin (1003)
-    assert "kavita@example.com" in all_conf_to         # Security team (1002)
-    assert "vendor.fleet@example.com" in all_conf_to   # Vehicle vendor
+    assert len(conf_emails) == 1
+    assert "vikas@example.com" in conf_emails[0]["recipients"]       # Requestor in To
+    all_conf_cc = set(conf_emails[0]["cc"])
+    assert "neha@example.com" in all_conf_cc                         # Admin desk (1004) in CC
+    assert "rohan@example.com" in all_conf_cc                        # Admin (1003) in CC
+    assert "kavita@example.com" in all_conf_cc                       # Security team (1002) in CC
+    assert "vendor.fleet@example.com" in all_conf_cc                 # Vehicle vendor in CC
 
     # 3. Download Ticket contains request details, duty slip, vehicle, and approval timeline
     t_resp = as_user(c, "1007").get(f"/apps/vehicle_req/requests/{vr.id}/ticket?download=1")
@@ -1530,6 +1532,36 @@ def test_grant_non_employee_email_for_desk_and_notify(app, monkeypatch):
     all_to = {em for m in desk_mails for em in m["recipients"]}
     assert "transport.desk@external.com" in all_to
     assert "fleet.vendor@external.com" in all_to
+
+
+def test_arrangement_email_link_already_decided_renders_cleanly(app):
+    """Clicking an arrangement approval email link after it was already approved returns 200 without UndefinedError."""
+    from modules.vehicle_req.views import _make_arr_token
+
+    c = app.test_client()
+    assert as_user(c, "1004").post("/apps/vehicle_req/masters/rates", data={"trip_type": "Single Trip", "amount": "700"}).status_code == 302
+    assert as_user(c, "1007").post("/apps/vehicle_req/new", data=_vr_payload(
+        days_ahead=5, request_type="Personal", trip_kind="Single Trip", declaration_accepted="1",
+    ), follow_redirects=False).status_code == 302
+    vr = VehicleRequest.query.order_by(VehicleRequest.id.desc()).first()
+    v1 = Vehicle.query.filter_by(reg_no="MH08AB1234").one()
+    assert as_user(c, "1004").post(f"/apps/vehicle_req/requests/{vr.id}/arrange", data={
+        "vehicle_source": "company", "vehicle_id": str(v1.id), "duty_slip_no": "DS-ALREADY-1",
+    }).status_code == 302
+    vr = db.session.get(VehicleRequest, vr.id)
+    assert vr.status == "arranged_pending"
+
+    token = _make_arr_token(vr.id, "1003", "approve")
+    assert as_user(c, "1003").post(f"/apps/vehicle_req/arrangement-email/{token}").status_code == 200
+    vr = db.session.get(VehicleRequest, vr.id)
+    assert vr.status == "arranged"
+
+    # Re-opening the same email link now must render 200 "already been approved" instead of 500
+    revisit = app.test_client().get(f"/apps/vehicle_req/arrangement-email/{token}")
+    assert revisit.status_code == 200
+    html = revisit.get_data(as_text=True)
+    assert vr.req_no in html
+    assert "already been" in html and "approved" in html
 
 
 
