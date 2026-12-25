@@ -245,6 +245,28 @@
             <input type="text" id="return_transit_details" name="return_transit_details" value="{{ ret_transit_val }}" {{ 'required' if ret_diff_date else '' }}
                    placeholder="e.g. Return train / bus / flight number, car details, or Remarks (if any)">
           </div>
+          {% set existing_ret_ticket_val = fv.get('return_ticket_file_existing') or '' %}
+          {% set ret_has_ticket_choice = fv.get('return_has_ticket') or '' %}
+          <div class="field" id="return_ticket_upload_wrap" style="grid-column:span 2;display:none;padding:12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px">
+            <label class="req">Do you have a return travel ticket?</label>
+            <div class="yn" role="radiogroup" style="margin-top:4px">
+              <input type="radio" id="return_has_ticket_yes" name="return_has_ticket" value="1" {{ 'checked' if ret_has_ticket_choice == '1' }} onchange="updateTicketRequired()">
+              <label for="return_has_ticket_yes">Yes</label>
+              <input type="radio" id="return_has_ticket_no" name="return_has_ticket" value="0" {{ 'checked' if ret_has_ticket_choice == '0' }} onchange="updateTicketRequired()">
+              <label for="return_has_ticket_no">No</label>
+            </div>
+            <div id="return_ticket_file_input_wrap" style="display:{{ 'block' if ret_has_ticket_choice == '1' else 'none' }};margin-top:10px">
+              <label class="req" for="return_ticket_file">Upload Return Travel Ticket <span class="muted small">(PDF / Image)</span></label>
+              <input type="file" id="return_ticket_file" name="return_ticket_file" accept=".pdf,.png,.jpg,.jpeg,.webp">
+              {% if existing_ret_ticket_val %}
+                <input type="hidden" id="return_ticket_file_existing" name="return_ticket_file_existing" value="{{ existing_ret_ticket_val }}">
+                <div class="small" style="margin-top:6px">
+                  Current return ticket: <a href="{{ url_for('vehicle_req.download_uploaded_ticket', filename=existing_ret_ticket_val) }}" target="_blank">{{ existing_ret_ticket_val.split('_', 2)[-1] if '_' in existing_ret_ticket_val else existing_ret_ticket_val }}</a>
+                  <span class="muted">(upload a new file to replace)</span>
+                </div>
+              {% endif %}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -476,34 +498,46 @@ function initVrCombo(wrap, listData, fallbackBadge = '') {
   });
 }
 
+function _vrLocsRequireTicket(locIds, activeLocs) {
+  const selectedVals = locIds
+    .map(id => (document.getElementById(id)?.value || "").trim().toLowerCase())
+    .filter(Boolean);
+  return selectedVals.some(val =>
+    activeLocs.some(l => l.ticket_required && (l.label.toLowerCase() === val || (l.point || "").toLowerCase() === val))
+  );
+}
+
 function updateTicketRequired() {
   const tripKind = document.querySelector('input[name="trip_kind"]:checked')?.value || "Single Trip";
   const isPersonal = Boolean(document.querySelector('input[name="request_type"][value="Personal"]')?.checked);
-  let ticketNeeded = false;
-  if (tripKind !== "Round Trip") {
-    const locIds = (tripKind === "Return")
-      ? ["pickup_location", "destination", "return_pickup_location", "return_destination"]
-      : ["pickup_location", "destination"];
-    const selectedVals = locIds
-      .map(id => (document.getElementById(id)?.value || "").trim().toLowerCase())
-      .filter(Boolean);
-    const activeLocs = isPersonal ? VR_PERSONAL_LOCATIONS : VR_LOCATIONS;
-    ticketNeeded = selectedVals.some(val =>
-      activeLocs.some(l => l.ticket_required && (l.label.toLowerCase() === val || (l.point || "").toLowerCase() === val))
-    );
-  }
-  const wrap = document.getElementById("ticket_upload_wrap");
-  const yesRadio = document.getElementById("has_ticket_yes");
-  const noRadio = document.getElementById("has_ticket_no");
-  const fileWrap = document.getElementById("ticket_file_input_wrap");
-  const fileInp = document.getElementById("ticket_file");
-  const hasExisting = Boolean(document.getElementById("ticket_file_existing")?.value);
-  const hasTicketYes = Boolean(yesRadio?.checked);
-  if (wrap) wrap.style.display = ticketNeeded ? "block" : "none";
-  if (yesRadio) yesRadio.required = Boolean(ticketNeeded);
-  if (noRadio) noRadio.required = Boolean(ticketNeeded);
-  if (fileWrap) fileWrap.style.display = (ticketNeeded && hasTicketYes) ? "block" : "none";
-  if (fileInp) fileInp.required = Boolean(ticketNeeded && hasTicketYes && !hasExisting);
+  const activeLocs = isPersonal ? VR_PERSONAL_LOCATIONS : VR_LOCATIONS;
+
+  const onwardNeeded = (tripKind !== "Round Trip") && _vrLocsRequireTicket(["pickup_location", "destination"], activeLocs);
+  const returnNeeded = (tripKind === "Return") && _vrLocsRequireTicket(["return_pickup_location", "return_destination"], activeLocs);
+
+  const _syncTicketBox = (needed, wrapId, yesId, noId, fileWrapId, fileId, existingId) => {
+    const wrap = document.getElementById(wrapId);
+    const yesRadio = document.getElementById(yesId);
+    const noRadio = document.getElementById(noId);
+    const fileWrap = document.getElementById(fileWrapId);
+    const fileInp = document.getElementById(fileId);
+    const hasExisting = Boolean(document.getElementById(existingId)?.value);
+    const hasTicketYes = Boolean(yesRadio?.checked);
+    if (wrap) wrap.style.display = needed ? "block" : "none";
+    if (yesRadio) yesRadio.required = Boolean(needed);
+    if (noRadio) noRadio.required = Boolean(needed);
+    if (fileWrap) fileWrap.style.display = (needed && hasTicketYes) ? "block" : "none";
+    if (fileInp) fileInp.required = Boolean(needed && hasTicketYes && !hasExisting);
+  };
+
+  _syncTicketBox(
+    onwardNeeded, "ticket_upload_wrap", "has_ticket_yes", "has_ticket_no",
+    "ticket_file_input_wrap", "ticket_file", "ticket_file_existing"
+  );
+  _syncTicketBox(
+    returnNeeded, "return_ticket_upload_wrap", "return_has_ticket_yes", "return_has_ticket_no",
+    "return_ticket_file_input_wrap", "return_ticket_file", "return_ticket_file_existing"
+  );
 }
 
 let returnDestTouched = (() => {

@@ -115,6 +115,11 @@
       {% elif req.ticket_missing_reason %}
         <dt>Ticket Not Uploaded</dt><dd>{{ req.ticket_missing_reason }}</dd>
       {% endif %}
+      {% if req.return_required and req.return_ticket_file %}
+        <dt>Return Travel Ticket</dt><dd>Yes — <a href="{{ url_for('vehicle_req.download_uploaded_ticket', filename=req.return_ticket_file) }}" target="_blank">📄 {{ req.return_ticket_file.split('_', 2)[-1] if '_' in req.return_ticket_file else req.return_ticket_file }}</a></dd>
+      {% elif req.return_required and req.return_has_ticket is false %}
+        <dt>Return Travel Ticket</dt><dd>No</dd>
+      {% endif %}
       <dt>Passengers</dt><dd>{{ req.passenger_count }}{% if req.passenger_names %} — {{ req.passenger_names }}{% endif %}</dd>
       {% if req.is_emergency %}<dt>Emergency Reason</dt><dd>{{ req.emergency_reason or '-' }}</dd>{% endif %}
     </dl>

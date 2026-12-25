@@ -21,6 +21,8 @@
     {% if req.ticket_file %}<div><b>Travel Ticket:</b> Yes — <a href="{{ url_for('vehicle_req.download_uploaded_ticket', filename=req.ticket_file) }}" target="_blank">View Ticket</a></div>
     {% elif req.has_ticket is false %}<div><b>Travel Ticket:</b> No</div>
     {% elif req.ticket_missing_reason %}<div><b>Ticket Reason:</b> {{ req.ticket_missing_reason }}</div>{% endif %}
+    {% if req.return_required and req.return_ticket_file %}<div><b>Return Travel Ticket:</b> Yes — <a href="{{ url_for('vehicle_req.download_uploaded_ticket', filename=req.return_ticket_file) }}" target="_blank">View Return Ticket</a></div>
+    {% elif req.return_required and req.return_has_ticket is false %}<div><b>Return Travel Ticket:</b> No</div>{% endif %}
   </div>
 </section>
 

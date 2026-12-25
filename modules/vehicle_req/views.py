@@ -978,11 +978,59 @@ def _allowed_request_types(site_id):
     return types
 
 
+def _process_vr_ticket_upload(uploaded_file, existing_file, has_raw, required_flag, errors, label="travel ticket"):
+    has_new = bool(uploaded_file and uploaded_file.filename)
+    saved_filename = None
+    if has_new:
+        orig_name = Path(uploaded_file.filename).name
+        ext = Path(orig_name).suffix.lower()
+        if ext not in ALLOWED_TICKET_EXTS:
+            if required_flag and has_raw == "1":
+                errors.append(f"Unsupported {label} file format '{ext or 'unknown'}'. Upload PDF, PNG, JPG, or WEBP.")
+        else:
+            safe_name = secure_filename(orig_name) or "ticket.pdf"
+            unique_name = f"vr_{uuid.uuid4().hex[:10]}_{safe_name}"
+            uploaded_file.save(_vr_ticket_upload_dir() / unique_name)
+            saved_filename = unique_name
+            existing_file = unique_name
+    return saved_filename, existing_file, has_new
+
+
+def _validate_vr_ticket_leg(required_flag, has_raw, existing_file, saved_filename, has_new, errors,
+                            label="Travel Ticket", upload_msg="Please upload the travel ticket."):
+    if not required_flag:
+        return
+    if has_raw not in ("1", "0"):
+        errors.append(f"Please select Yes or No for {label}.")
+    elif has_raw == "1" and not existing_file and not saved_filename and not has_new:
+        errors.append(upload_msg)
+
+
+def _resolve_vr_ticket_values(required_flag, has_raw, saved_filename, existing_file, is_draft=False):
+    if is_draft:
+        if saved_filename or existing_file:
+            has_val = (has_raw != "0")
+            file_val = Path(saved_filename or existing_file).name if has_val else None
+            return has_val, file_val
+        if has_raw == "0":
+            return False, None
+        return None, None
+    if not required_flag:
+        return None, None
+    if has_raw == "0":
+        return False, None
+    if saved_filename or existing_file:
+        return True, Path(saved_filename or existing_file).name
+    return False, None
+
+
 _VR_DRAFT_FIELDS = (
     "request_type", "trip_kind", "personal_for", "family_member_name", "family_contact_no",
     "required_on", "contact_no", "purpose", "travel_date", "reporting_time",
     "pickup_location", "destination", "round_trip_destination", "transit_details",
-    "has_ticket", "ticket_file_existing", "return_date", "return_time",
+    "has_ticket", "ticket_file_existing",
+    "return_has_ticket", "return_ticket_file_existing",
+    "return_date", "return_time",
     "return_pickup_location", "return_destination", "return_transit_details",
     "passenger_count", "passenger_names", "is_emergency", "emergency_reason",
     "cost_center", "declaration_signed_name", "declaration_signed_date", "declaration_accepted",
@@ -1007,6 +1055,11 @@ def _form_vals_from_record(rec):
         has_ticket_val = "1"
     elif rec.has_ticket is False:
         has_ticket_val = "0"
+    ret_has_ticket_val = ""
+    if rec.return_ticket_file:
+        ret_has_ticket_val = "1"
+    elif rec.return_has_ticket is False:
+        ret_has_ticket_val = "0"
     ret_diff = (rec.trip_kind == "Return")
     return {
         "request_type": rec.request_type or "Official",
@@ -1025,6 +1078,8 @@ def _form_vals_from_record(rec):
         "transit_details": rec.transit_details or "",
         "has_ticket": has_ticket_val,
         "ticket_file_existing": rec.ticket_file or "",
+        "return_has_ticket": ret_has_ticket_val,
+        "return_ticket_file_existing": rec.return_ticket_file or "",
         "return_date": rec.return_at.strftime("%Y-%m-%d") if (ret_diff and rec.return_at) else "",
         "return_time": rec.return_at.strftime("%H:%M") if rec.return_at else "",
         "return_pickup_location": rec.return_pickup_location or "",
@@ -1041,7 +1096,8 @@ def _form_vals_from_record(rec):
     }
 
 
-def _form_vals_from_post(f, existing_ticket="", has_ticket_override=None):
+def _form_vals_from_post(f, existing_ticket="", has_ticket_override=None,
+                         existing_ret_ticket="", ret_has_ticket_override=None):
     vals = {k: (f.get(k) or "") for k in _VR_DRAFT_FIELDS}
     vals["is_emergency"] = "1" if f.get("is_emergency") == "1" else ""
     vals["declaration_accepted"] = "1" if f.get("declaration_accepted") == "1" else ""
@@ -1049,6 +1105,10 @@ def _form_vals_from_post(f, existing_ticket="", has_ticket_override=None):
         vals["ticket_file_existing"] = existing_ticket
     if has_ticket_override is not None:
         vals["has_ticket"] = has_ticket_override
+    if existing_ret_ticket:
+        vals["return_ticket_file_existing"] = existing_ret_ticket
+    if ret_has_ticket_override is not None:
+        vals["return_has_ticket"] = ret_has_ticket_override
     return vals
 
 
@@ -1239,37 +1299,55 @@ def _form(req_id):
             if not return_transit_details:
                 errors.append("Return Bus / Train / Car / Flight Details / Remarks (if any) is required for Pickup & Drop.")
 
+        active_locs_for_ticket = personal_locations if req_type == "Personal" else locations
         if trip_kind == "Round Trip":
-            ticket_needed = False
-        else:
-            active_locs_for_ticket = personal_locations if req_type == "Personal" else locations
-            ticket_needed = _locations_require_ticket(
-                active_locs_for_ticket, pickup_location, destination, return_pickup_location, return_destination,
+            onward_ticket_needed = False
+            return_ticket_needed = False
+        elif trip_kind == "Return":
+            onward_ticket_needed = _locations_require_ticket(active_locs_for_ticket, pickup_location, destination)
+            return_ticket_needed = _locations_require_ticket(
+                active_locs_for_ticket, return_pickup_location, return_destination,
             )
+        else:
+            onward_ticket_needed = _locations_require_ticket(active_locs_for_ticket, pickup_location, destination)
+            return_ticket_needed = False
+
         has_ticket_raw = (f.get("has_ticket") or "").strip()
-        uploaded_ticket = request.files.get("ticket_file")
         existing_ticket = (f.get("ticket_file_existing") or (editing.ticket_file if editing else "") or "").strip()
-        has_new_ticket = bool(uploaded_ticket and uploaded_ticket.filename)
-        ticket_orig_name = ""
-        saved_ticket_filename = None
-        if has_new_ticket:
-            ticket_orig_name = Path(uploaded_ticket.filename).name
-            ext = Path(ticket_orig_name).suffix.lower()
-            if ext not in ALLOWED_TICKET_EXTS:
-                if ticket_needed and has_ticket_raw == "1":
-                    errors.append(f"Unsupported ticket file format '{ext or 'unknown'}'. Upload PDF, PNG, JPG, or WEBP.")
-            else:
-                safe_name = secure_filename(ticket_orig_name) or "ticket.pdf"
-                unique_name = f"vr_{uuid.uuid4().hex[:10]}_{safe_name}"
-                uploaded_ticket.save(_vr_ticket_upload_dir() / unique_name)
-                saved_ticket_filename = unique_name
-                existing_ticket = unique_name
+        saved_ticket_filename, existing_ticket, has_new_ticket = _process_vr_ticket_upload(
+            request.files.get("ticket_file"), existing_ticket, has_ticket_raw, onward_ticket_needed, errors,
+            label="travel ticket",
+        )
+
+        ret_has_ticket_raw = (f.get("return_has_ticket") or "").strip()
+        existing_ret_ticket = (
+            f.get("return_ticket_file_existing") or (editing.return_ticket_file if editing else "") or ""
+        ).strip()
+        saved_ret_ticket_filename, existing_ret_ticket, has_new_ret_ticket = _process_vr_ticket_upload(
+            request.files.get("return_ticket_file"), existing_ret_ticket, ret_has_ticket_raw,
+            return_ticket_needed, errors, label="return travel ticket",
+        )
+
+        # Compatibility fallback: if only the Return leg requires a ticket and the caller sent
+        # onward ticket fields without separate return_* fields, map them cleanly to Return too.
+        used_legacy_onward_for_return = (
+            return_ticket_needed and not onward_ticket_needed
+            and not ret_has_ticket_raw and not has_new_ret_ticket and not existing_ret_ticket
+            and has_ticket_raw in ("1", "0")
+        )
+        if used_legacy_onward_for_return:
+            ret_has_ticket_raw = has_ticket_raw
+            saved_ret_ticket_filename = saved_ticket_filename
+            existing_ret_ticket = existing_ticket
+            has_new_ret_ticket = has_new_ticket
 
         is_draft_action = (f.get("submit_action") == "draft") and (not editing or editing.status == "draft")
         posted_vals = _form_vals_from_post(
             f,
             existing_ticket=existing_ticket,
             has_ticket_override=("1" if saved_ticket_filename else None),
+            existing_ret_ticket=existing_ret_ticket,
+            ret_has_ticket_override=("1" if saved_ret_ticket_filename else None),
         )
 
         if is_draft_action:
@@ -1295,18 +1373,17 @@ def _form(req_id):
             rec.return_pickup_location = return_pickup_location if return_required else None
             rec.return_destination = return_destination if return_required else None
             rec.return_transit_details = (return_transit_details or None) if return_required else None
-            if saved_ticket_filename or existing_ticket:
-                rec.has_ticket = (has_ticket_raw != "0")
-                rec.ticket_file = Path(saved_ticket_filename or existing_ticket).name if rec.has_ticket else None
-                rec.ticket_missing_reason = None
-            elif has_ticket_raw == "0":
-                rec.has_ticket = False
-                rec.ticket_file = None
-                rec.ticket_missing_reason = None
+            rec.has_ticket, rec.ticket_file = _resolve_vr_ticket_values(
+                onward_ticket_needed, has_ticket_raw, saved_ticket_filename, existing_ticket, is_draft=True,
+            )
+            rec.ticket_missing_reason = None
+            if trip_kind == "Return":
+                rec.return_has_ticket, rec.return_ticket_file = _resolve_vr_ticket_values(
+                    return_ticket_needed, ret_has_ticket_raw, saved_ret_ticket_filename, existing_ret_ticket, is_draft=True,
+                )
             else:
-                rec.has_ticket = None
-                rec.ticket_file = None
-                rec.ticket_missing_reason = None
+                rec.return_has_ticket = None
+                rec.return_ticket_file = None
             rec.passenger_count = max(1, passenger_count)
             rec.passenger_names = passenger_names
             rec.is_emergency = is_emergency
@@ -1344,12 +1421,15 @@ def _form(req_id):
             flash(f"Draft {rec.req_no} saved.", "success")
             return redirect(url_for("vehicle_req.my_requests"))
 
-        if ticket_needed:
-            if has_ticket_raw not in ("1", "0"):
-                errors.append("Please select Yes or No for Travel Ticket.")
-            elif has_ticket_raw == "1":
-                if not existing_ticket and not saved_ticket_filename and not has_new_ticket:
-                    errors.append("Please upload the travel ticket.")
+        _validate_vr_ticket_leg(
+            onward_ticket_needed, has_ticket_raw, existing_ticket, saved_ticket_filename, has_new_ticket, errors,
+            label="Travel Ticket", upload_msg="Please upload the travel ticket.",
+        )
+        _validate_vr_ticket_leg(
+            return_ticket_needed, ret_has_ticket_raw, existing_ret_ticket, saved_ret_ticket_filename, has_new_ret_ticket,
+            errors, label="Return Travel Ticket",
+            upload_msg=("Please upload the travel ticket." if used_legacy_onward_for_return else "Please upload the return travel ticket."),
+        )
 
         if travel_date and reporting_time:
             travel_dt = datetime.combine(travel_date, reporting_time)
@@ -1435,26 +1515,18 @@ def _form(req_id):
         rec.return_pickup_location = return_pickup_location if return_required else None
         rec.return_destination = return_destination if return_required else None
         rec.return_transit_details = (return_transit_details or None) if return_required else None
-        if not ticket_needed:
-            rec.has_ticket = None
-            rec.ticket_file = None
-            rec.ticket_missing_reason = None
-        elif has_ticket_raw == "0":
-            rec.has_ticket = False
-            rec.ticket_file = None
-            rec.ticket_missing_reason = None
-        elif saved_ticket_filename or existing_ticket:
-            rec.has_ticket = True
-            rec.ticket_file = Path(saved_ticket_filename or existing_ticket).name
-            rec.ticket_missing_reason = None
-        elif existing_ticket:
-            rec.has_ticket = True
-            rec.ticket_file = Path(existing_ticket).name
-            rec.ticket_missing_reason = None
+        rec.has_ticket, rec.ticket_file = _resolve_vr_ticket_values(
+            onward_ticket_needed or used_legacy_onward_for_return,
+            has_ticket_raw, saved_ticket_filename, existing_ticket, is_draft=False,
+        )
+        rec.ticket_missing_reason = None
+        if trip_kind == "Return":
+            rec.return_has_ticket, rec.return_ticket_file = _resolve_vr_ticket_values(
+                return_ticket_needed, ret_has_ticket_raw, saved_ret_ticket_filename, existing_ret_ticket, is_draft=False,
+            )
         else:
-            rec.has_ticket = False
-            rec.ticket_file = None
-            rec.ticket_missing_reason = None
+            rec.return_has_ticket = None
+            rec.return_ticket_file = None
         rec.passenger_count = passenger_count
         rec.passenger_names = passenger_names
         rec.is_emergency = is_emergency

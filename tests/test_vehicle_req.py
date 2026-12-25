@@ -1407,6 +1407,81 @@ def test_session_data_preserved_on_error_and_save_draft_workflow(app):
     assert db.session.get(VehicleRequest, d2.id) is None
 
 
+def test_official_pickup_and_drop_return_journey_ticket_upload(app, tmp_path):
+    """Official Pickup & Drop (Return) supports separate ticket selection and upload for the Return journey."""
+    import io
+    from modules.guest_house.models import Location
+
+    app.config["INSTANCE_PATH"] = str(tmp_path / "inst_ret")
+    c = app.test_client()
+
+    # Ensure a ticket-required location exists
+    assert as_user(c, "1004").post("/apps/vehicle_req/masters/locations", data={
+        "point_name": "Mumbai Airport T2",
+        "city": "Mumbai",
+        "state": "Maharashtra",
+        "location_type": "Outstation",
+        "ticket_required": "1",
+    }).status_code == 302
+    assert Location.query.filter_by(point_name="Mumbai Airport T2").one().ticket_required is True
+
+    form_html = as_user(c, "1007").get("/apps/vehicle_req/new").get_data(as_text=True)
+    assert 'id="return_ticket_upload_wrap"' in form_html
+    assert 'id="return_has_ticket_yes"' in form_html
+    assert 'name="return_ticket_file"' in form_html
+
+    ret_date = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
+    base_data = _vr_payload(
+        days_ahead=5, request_type="Official", trip_kind="Return",
+        pickup_location="JSW Jaigarh Port", destination="Ratnagiri",
+        transit_details="Company pickup onward",
+        return_date=ret_date, return_time="20:30",
+        return_pickup_location="Mumbai Airport T2 (Mumbai)",
+        return_destination="JSW Jaigarh Port",
+        return_transit_details="Flight AI-654",
+    )
+
+    # Missing return Yes/No selection fails validation
+    bad_unset = as_user(c, "1007").post("/apps/vehicle_req/new", data=base_data)
+    assert bad_unset.status_code == 200
+    assert "Please select Yes or No for Return Travel Ticket." in bad_unset.get_data(as_text=True)
+
+    # Selecting return_has_ticket='1' without return_ticket_file fails validation
+    bad_no_file = as_user(c, "1007").post("/apps/vehicle_req/new", data={**base_data, "return_has_ticket": "1"})
+    assert bad_no_file.status_code == 200
+    assert "Please upload the return travel ticket." in bad_no_file.get_data(as_text=True)
+
+    # Selecting return_has_ticket='1' WITH uploaded return_ticket_file succeeds and is downloadable/visible
+    ok_res = as_user(c, "1007").post(
+        "/apps/vehicle_req/new",
+        data={
+            **base_data,
+            "return_has_ticket": "1",
+            "return_ticket_file": (io.BytesIO(b"%PDF-1.4 ret ticket"), "return_flight.pdf"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=False,
+    )
+    assert ok_res.status_code == 302
+    vr = VehicleRequest.query.order_by(VehicleRequest.id.desc()).first()
+    assert vr.has_ticket is None
+    assert vr.ticket_file is None
+    assert vr.return_has_ticket is True
+    assert vr.return_ticket_file and vr.return_ticket_file.endswith("return_flight.pdf")
+
+    dl = as_user(c, "1007").get(f"/apps/vehicle_req/uploaded-tickets/{vr.return_ticket_file}")
+    assert dl.status_code == 200
+    assert dl.data == b"%PDF-1.4 ret ticket"
+
+    view_html = as_user(c, "1007").get(f"/apps/vehicle_req/requests/{vr.id}").get_data(as_text=True)
+    assert "Return Travel Ticket" in view_html
+    assert "return_flight.pdf" in view_html
+
+    tkt_html = as_user(c, "1007").get(f"/apps/vehicle_req/requests/{vr.id}/ticket").get_data(as_text=True)
+    assert "Return Travel Ticket" in tkt_html
+    assert "return_flight.pdf" in tkt_html
+
+
 
 
 

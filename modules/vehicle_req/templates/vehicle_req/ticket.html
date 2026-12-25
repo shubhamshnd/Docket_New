@@ -76,6 +76,11 @@
       {% elif req.ticket_missing_reason %}
       <tr><th>Ticket Not Uploaded</th><td colspan="3">{{ req.ticket_missing_reason }}</td></tr>
       {% endif %}
+      {% if req.return_required and req.return_ticket_file %}
+      <tr><th>Return Travel Ticket</th><td colspan="3">Yes — Attached ({{ req.return_ticket_file.split('_', 2)[-1] if '_' in req.return_ticket_file else req.return_ticket_file }})</td></tr>
+      {% elif req.return_required and req.return_has_ticket is false %}
+      <tr><th>Return Travel Ticket</th><td colspan="3">No</td></tr>
+      {% endif %}
       <tr><th>No. of Passengers</th><td>{{ req.passenger_count }}</td><th>Passenger Names</th><td>{{ req.passenger_names or '-' }}</td></tr>
     </table>
 

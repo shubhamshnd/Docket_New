@@ -194,6 +194,8 @@ class VehicleRequest(db.Model):
     ticket_file = db.Column(db.String(255))
     ticket_missing_reason = db.Column(db.String(255))
     has_ticket = db.Column(db.Boolean)
+    return_ticket_file = db.Column(db.String(255))
+    return_has_ticket = db.Column(db.Boolean)
     passenger_count = db.Column(db.Integer, default=1, nullable=False)
     passenger_names = db.Column(db.Text)
     is_emergency = db.Column(db.Boolean, default=False, nullable=False)
@@ -436,6 +438,8 @@ def ensure_vr_table_ready():
                     ("ticket_file", "VARCHAR(255)"),
                     ("ticket_missing_reason", "VARCHAR(255)"),
                     ("has_ticket", "BOOLEAN"),
+                    ("return_ticket_file", "VARCHAR(255)"),
+                    ("return_has_ticket", "BOOLEAN"),
                     ("admin_rating", "INTEGER"),
                     ("driver_rating", "INTEGER"),
                     ("feedback_remarks", "VARCHAR(500)"),
